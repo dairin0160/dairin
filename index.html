@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>点検・予定管理アプリ（物件名変更・手動並び替え対応版）</title>
+    <title>点検・予定管理アプリ（物件名変更・手動並び替え・バックアップ対応版）</title>
     <!-- FirebaseのCDN（ライブラリ）読み込み -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -148,6 +148,39 @@
         }
         .btn-secondary:hover { background-color: #636e72; }
 
+        .backup-box {
+            background: #eef6ff;
+            border: 1px solid #b8d8f8;
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin-top: 24px;
+        }
+        .backup-box h3 {
+            margin: 0 0 8px 0;
+            font-size: 16px;
+            color: var(--primary-color);
+        }
+        .backup-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .backup-actions button {
+            width: auto;
+            flex: 1;
+            min-width: 170px;
+            margin: 0;
+            padding: 10px 14px;
+            font-size: 14px;
+        }
+        .btn-drive { background-color: #16a085; }
+        .btn-drive:hover { background-color: #138d75; }
+        .btn-csv { background-color: #2980b9; }
+        .btn-csv:hover { background-color: #2471a3; }
+        .btn-restore { background-color: #e67e22; }
+        .btn-restore:hover { background-color: #d35400; }
+
         .nav-tabs {
             display: flex;
             gap: 10px;
@@ -211,6 +244,20 @@
                 <p>データを読み込み中...</p>
             </div>
             <button onclick="addSampleData()" style="background-color: #27ae60; margin-top: 20px;">+ テストデータをクラウドに追加</button>
+
+            <!-- Googleドライブ保存・バックアップ＆復元セクション -->
+            <div class="backup-box">
+                <h3>💾 バックアップ（Googleドライブ保存用）＆ 復元</h3>
+                <p style="margin: 0; font-size: 13px; color: #555;">
+                    出力したファイルをGoogleドライブに保存しておくと、万が一のデータ消失時も復元できます。
+                </p>
+                <div class="backup-actions">
+                    <button class="btn-drive" onclick="exportBackupJSON()">📥 JSONバックアップ保存</button>
+                    <button class="btn-csv" onclick="exportBackupCSV()">📊 CSV出力（スプレッドシート用）</button>
+                    <button class="btn-restore" onclick="document.getElementById('restore-file-input').click()">📤 JSONから復元</button>
+                </div>
+                <input type="file" id="restore-file-input" accept=".json,application/json" class="hidden" onchange="importBackupJSON(event)">
+            </div>
         </div>
 
         <!-- 3 & 4. QRコード作成・入力フォーム -->
@@ -282,6 +329,7 @@
     let schedules = [];
     let propertyOrder = []; // 物件の手動並び順（物件名の配列）
     let openRenameBuilding = null; // 現在名前変更フォームを開いている物件名
+    let listenersStarted = false; // 二重監視防止フラグ
 
     window.onload = function() {
         generateTimeOptions();
@@ -356,6 +404,9 @@
     }
 
     function startRealtimeListener() {
+        if (listenersStarted) return;
+        listenersStarted = true;
+
         // 物件の並び順設定をリアルタイム監視
         db.collection("settings").doc("propertyOrder").onSnapshot((doc) => {
             if (doc.exists && Array.isArray(doc.data().order)) {
@@ -387,14 +438,12 @@
         const currentBuildings = Object.keys(grouped);
         const ordered = [];
 
-        // 保存された順番のうち、現在存在する物件を追加
         propertyOrder.forEach(name => {
             if (currentBuildings.includes(name) && !ordered.includes(name)) {
                 ordered.push(name);
             }
         });
 
-        // まだ並び順リストにない新規物件を末尾に追加
         currentBuildings.forEach(name => {
             if (!ordered.includes(name)) {
                 ordered.push(name);
@@ -404,7 +453,6 @@
         return ordered;
     }
 
-    // 並び順をFirestoreに保存
     function savePropertyOrder(newOrder) {
         propertyOrder = newOrder;
         db.collection("settings").doc("propertyOrder").set({
@@ -414,7 +462,6 @@
         });
     }
 
-    // 物件フォルダを上に移動
     function movePropertyUp(buildingName) {
         const grouped = {};
         schedules.forEach(item => {
@@ -430,7 +477,6 @@
         }
     }
 
-    // 物件フォルダを下に移動
     function movePropertyDown(buildingName) {
         const grouped = {};
         schedules.forEach(item => {
@@ -446,13 +492,11 @@
         }
     }
 
-    // 物件名変更フォームの表示切替
     function toggleRenameProperty(buildingName) {
         openRenameBuilding = (openRenameBuilding === buildingName) ? null : buildingName;
         renderDashboard();
     }
 
-    // 物件名を一括変更（同一物件への名寄せ・表記統一）
     function renameProperty(oldName) {
         const inputEl = document.getElementById(`rename-input-${encodeURIComponent(oldName)}`);
         if (!inputEl) return;
@@ -475,7 +519,6 @@
             batch.update(ref, { building: newName });
         });
 
-        // 並び順リスト内の名称も更新（重複は整理）
         const updatedOrder = [];
         propertyOrder.forEach(name => {
             const mapped = (name === oldName) ? newName : name;
@@ -518,7 +561,6 @@
         const sortedBuildings = getSortedBuildingNames(grouped);
 
         sortedBuildings.forEach((building, index) => {
-            // 物件内で希望時間順（昇順）に並び替え
             grouped[building].sort((a, b) => (a.time || "").localeCompare(b.time || ""));
 
             let folderDiv = document.createElement('div');
@@ -653,8 +695,13 @@
     function deleteProperty(buildingName) {
         if (confirm(`「${buildingName}」のすべての予定を削除しますか？`)) {
             const targets = schedules.filter(item => item.building === buildingName);
+            const batch = db.batch();
             targets.forEach(item => {
-                db.collection("schedules").doc(item.id).delete();
+                batch.delete(db.collection("schedules").doc(item.id));
+            });
+            batch.commit().catch((error) => {
+                console.error("一括削除エラー: ", error);
+                alert("削除に失敗しました。");
             });
         }
     }
@@ -681,6 +728,124 @@
         }).then(() => {
             alert("テストデータを追加しました！");
         });
+    }
+
+    // --- バックアップ ＆ 復元機能 ---
+    function getTodayString() {
+        const d = new Date();
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}`;
+    }
+
+    function triggerDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    // 1. JSONバックアップ出力（完全復元用）
+    function exportBackupJSON() {
+        const backupData = {
+            exportedAt: new Date().toISOString(),
+            propertyOrder: propertyOrder,
+            schedules: schedules.map(item => ({
+                id: item.id,
+                building: item.building || "",
+                room: item.room || "",
+                name: item.name || "",
+                contact: item.contact || "",
+                time: item.time || "",
+                date: item.date || "",
+                memo: item.memo || ""
+            }))
+        };
+        const jsonStr = JSON.stringify(backupData, null, 2);
+        const blob = new Blob([jsonStr], { type: "application/json" });
+        triggerDownload(blob, `点検予定バックアップ_${getTodayString()}.json`);
+    }
+
+    // 2. CSV出力（Googleスプレッドシート・Excel用）
+    function exportBackupCSV() {
+        const headers = ["建物名", "部屋番号", "お名前", "連絡先", "希望時間", "日付", "メモ"];
+        const escapeCsv = (val) => `"${String(val || "").replace(/"/g, '""')}"`;
+
+        const rows = schedules.map(item => [
+            escapeCsv(item.building),
+            escapeCsv(item.room),
+            escapeCsv(item.name),
+            escapeCsv(item.contact),
+            escapeCsv(item.time),
+            escapeCsv(item.date),
+            escapeCsv(item.memo)
+        ].join(","));
+
+        // UTF-8 BOM付きでExcel・スプレッドシートの文字化け防止
+        const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\r\n");
+        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+        triggerDownload(blob, `点検予定一覧_${getTodayString()}.csv`);
+    }
+
+    // 3. JSONファイルから復元
+    function importBackupJSON(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const parsed = JSON.parse(e.target.result);
+                if (!parsed || !Array.isArray(parsed.schedules)) {
+                    alert("バックアップファイルの形式が正しくありません。");
+                    return;
+                }
+                if (!confirm(`${parsed.schedules.length}件の予定データを復元（追加/上書き）しますか？`)) {
+                    return;
+                }
+
+                const batch = db.batch();
+                parsed.schedules.forEach(item => {
+                    const docRef = item.id
+                        ? db.collection("schedules").doc(item.id)
+                        : db.collection("schedules").doc();
+                    batch.set(docRef, {
+                        building: item.building || "",
+                        room: item.room || "",
+                        name: item.name || "",
+                        contact: item.contact || "",
+                        time: item.time || "",
+                        date: item.date || "",
+                        memo: item.memo || "",
+                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                    }, { merge: true });
+                });
+
+                if (Array.isArray(parsed.propertyOrder)) {
+                    batch.set(db.collection("settings").doc("propertyOrder"), {
+                        order: parsed.propertyOrder
+                    });
+                }
+
+                batch.commit().then(() => {
+                    alert("データの復元が完了しました！");
+                }).catch((err) => {
+                    console.error("復元エラー: ", err);
+                    alert("復元に失敗しました。");
+                });
+            } catch (err) {
+                console.error("JSON読み込みエラー: ", err);
+                alert("ファイルの読み込みに失敗しました。");
+            } finally {
+                event.target.value = "";
+            }
+        };
+        reader.readAsText(file, "UTF-8");
     }
 </script>
 
