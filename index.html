@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>点検・予定管理アプリ（物件別時間枠・バックアップ対応版）</title>
+    <title>点検・予定管理アプリ（物件別時間枠・重複検出・バックアップ対応版）</title>
     <!-- FirebaseのCDN（ライブラリ）読み込み -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -50,6 +50,21 @@
         }
         button:hover { background-color: #2980b9; }
 
+        .conflict-banner {
+            background: #fdecea;
+            border: 1px solid #e74c3c;
+            border-left: 6px solid #e74c3c;
+            color: #922b21;
+            padding: 12px 16px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            font-size: 14px;
+        }
+        .conflict-banner ul {
+            margin: 6px 0 0 0;
+            padding-left: 20px;
+        }
+
         .property-folder {
             background: #f1f5f8;
             border-left: 5px solid var(--accent-color);
@@ -93,6 +108,10 @@
             border-radius: 6px;
             border: 1px solid #e2e8f0;
         }
+        .schedule-item.conflict {
+            border: 2px solid #e74c3c;
+            background: #fff7f6;
+        }
         .schedule-main {
             display: flex;
             justify-content: space-between;
@@ -105,6 +124,14 @@
             padding: 4px 10px;
             border-radius: 12px;
             font-size: 12px;
+        }
+        .badge-conflict {
+            background: #e74c3c;
+            color: #fff;
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: bold;
         }
         .memo-section {
             margin-top: 8px;
@@ -283,6 +310,7 @@
         <div id="section-dashboard">
             <h2>📁 物件別点検スケジュール</h2>
             <p>QRコードを読み取り、送信されたデータが、物件ごと時間順に表示されます。</p>
+            <div id="conflict-banner-container" class="hidden"></div>
             <div id="property-list-container">
                 <p>データを読み込み中...</p>
             </div>
@@ -411,11 +439,12 @@
     const DEFAULT_SLOT_CONFIG = { start: "09:00", end: "18:00", step: 15 };
 
     let schedules = [];
-    let propertyOrder = []; // 物件の手動並び順（物件名の配列）
-    let buildingTimeSlots = {}; // { [buildingName]: { start, end, step } }
-    let openRenameBuilding = null; // 現在名前変更フォームを開いている物件名
-    let listenersStarted = false; // 二重監視防止フラグ
+    let propertyOrder = [];
+    let buildingTimeSlots = {};
+    let openRenameBuilding = null;
+    let listenersStarted = false;
     let publicSettingsLoaded = false;
+    let isPublicFormMode = false;
 
     window.onload = function() {
         refreshTimeOptionsForBuilding();
@@ -423,6 +452,7 @@
         const urlParams = new URLSearchParams(window.location.search);
         
         if (urlParams.get('form') === 'open') {
+            isPublicFormMode = true;
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('main-screen').classList.remove('hidden');
             document.getElementById('nav-tabs-container').classList.add('hidden');
@@ -442,6 +472,69 @@
             generateQRCode();
         }
     };
+
+    function normalizeKeyPart(val) {
+        return String(val || "").trim().replace(/\s+/g, " ");
+    }
+
+    function getDoubleBookingKey(item) {
+        const building = normalizeKeyPart(item.building);
+        const date = normalizeKeyPart(item.date) || "NO_DATE";
+        const time = normalizeKeyPart(item.time);
+        if (!building || !time) return null;
+        return `${building}__${date}__${time}`;
+    }
+
+    function detectDoubleBookings(items) {
+        const groups = new Map();
+        items.forEach(item => {
+            const key = getDoubleBookingKey(item);
+            if (!key) return;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(item);
+        });
+
+        const conflictIds = new Set();
+        const conflicts = [];
+        groups.forEach((list, key) => {
+            if (list.length >= 2) {
+                list.forEach(item => conflictIds.add(item.id));
+                const first = list[0];
+                conflicts.push({
+                    key,
+                    building: first.building || "",
+                    date: first.date || "",
+                    time: first.time || "",
+                    count: list.length,
+                    rooms: list.map(i => i.room).filter(Boolean)
+                });
+            }
+        });
+        return { conflictIds, conflicts };
+    }
+
+    function renderConflictBanner(conflicts) {
+        const banner = document.getElementById('conflict-banner-container');
+        if (!banner) return;
+        if (!conflicts || conflicts.length === 0) {
+            banner.classList.add('hidden');
+            banner.innerHTML = '';
+            return;
+        }
+        const listItems = conflicts.map(c => {
+            const datePart = c.date ? `（${escapeHtml(c.date)}）` : '（単日）';
+            const roomPart = c.rooms.length ? ` / ${escapeHtml(c.rooms.join('、'))}` : '';
+            return `<li><strong>${escapeHtml(c.building)}</strong> ${datePart} ⏰ ${escapeHtml(c.time)} — <strong>${c.count}件重複</strong>${roomPart}</li>`;
+        }).join('');
+
+        banner.classList.remove('hidden');
+        banner.innerHTML = `
+            <div class="conflict-banner">
+                <strong>⚠️ ダブルブッキングを ${conflicts.length} 件検出しました</strong>
+                <ul>${listItems}</ul>
+            </div>
+        `;
+    }
 
     function timeToMinutes(hhmm) {
         if (!hhmm || !hhmm.includes(":")) return null;
@@ -546,7 +639,6 @@
             .replace(/'/g, "&#39;");
     }
 
-    // QRフォーム（?form=open）向けに時間枠設定・物件一覧を読み込み
     function loadPublicBuildingSettings() {
         if (publicSettingsLoaded) return;
         publicSettingsLoaded = true;
@@ -783,6 +875,9 @@
         if (!container) return;
         container.innerHTML = '';
 
+        const { conflictIds, conflicts } = detectDoubleBookings(schedules);
+        renderConflictBanner(conflicts);
+
         if (schedules.length === 0) {
             container.innerHTML = '<p>登録されている予定はありません。「テストデータをクラウドに追加」または入力フォームから追加してください。</p>';
             return;
@@ -837,17 +932,20 @@
             
             let itemsHtml = '';
             grouped[building].forEach(sch => {
+                const isConflict = conflictIds.has(sch.id);
                 let timeDisplay = sch.time ? `⏰ ${escapeHtml(sch.time)}` : '時間未設定';
                 let dateDisplay = sch.date ? `(📅 ${escapeHtml(sch.date)})` : '';
                 let memoText = sch.memo ? escapeHtml(sch.memo) : '（なし）';
+                const conflictBadge = isConflict ? `<span class="badge-conflict">⚠️ 重複</span>` : '';
                 
                 itemsHtml += `
-                    <div class="schedule-item" id="item-${sch.id}">
+                    <div class="schedule-item ${isConflict ? 'conflict' : ''}" id="item-${sch.id}">
                         <div class="schedule-main">
                             <div>
                                 <strong>${escapeHtml(sch.room)}</strong> - ${escapeHtml(sch.name)}様 (${escapeHtml(sch.contact)})
                             </div>
-                            <div style="display: flex; align-items: center; gap: 10px;">
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                ${conflictBadge}
                                 <div class="badge">${timeDisplay} ${dateDisplay}</div>
                                 <button class="btn-danger btn-small" onclick="deleteSchedule('${sch.id}')">🗑️ 削除</button>
                             </div>
@@ -891,6 +989,22 @@
         if (!building || !room || !name || !time) {
             alert("建物名、部屋番号、お名前、希望時間は必須です。");
             return;
+        }
+
+        // 管理画面側で取得済みの予定データから重複チェック
+        if (!isPublicFormMode && schedules.length > 0) {
+            const targetKey = getDoubleBookingKey({ building, date, time });
+            const matched = schedules.filter(item => getDoubleBookingKey(item) === targetKey);
+            if (matched.length > 0) {
+                const dateLabel = date ? `${date} ` : '';
+                const roomNames = matched.map(m => m.room).filter(Boolean).join('、');
+                const ok = confirm(
+                    `⚠️ ダブルブッキングの可能性があります\n` +
+                    `「${building}」の ${dateLabel}${time} には既に ${matched.length} 件の予定があります${roomNames ? `（${roomNames}）` : ''}。\n` +
+                    `このまま登録しますか？`
+                );
+                if (!ok) return;
+            }
         }
 
         db.collection("schedules").add({
