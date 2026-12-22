@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>点検・予定管理アプリ（物件プルダウン限定・日付時間枠対応版）</title>
+    <title>点検・予定管理アプリ（複数日プルダウン限定・日付時間枠対応版）</title>
     <!-- FirebaseのCDN（ライブラリ）読み込み -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -376,7 +376,7 @@
             <div class="panel-box">
                 <h3>⏱️ 物件別・日付＆希望時間枠設定（入力フォームの選択肢と連動）</h3>
                 <p style="margin: 0 0 10px 0; font-size: 13px; color: #555;">
-                    ここで登録した物件のみ、入力フォームのプルダウンに表示されます。<strong>日付を1日だけ追加すると、入力フォームから日付選択欄が自動で消えます。</strong>
+                    ここで登録した物件のみ、入力フォームのプルダウンに表示されます。<strong>1日指定は日付欄非表示、複数日指定は設定日のみのプルダウンになります。</strong>
                 </p>
                 <div class="slot-form-grid">
                     <div>
@@ -405,7 +405,7 @@
                     </div>
                 </div>
                 <div class="slot-dates-row">
-                    <label style="font-size:13px; font-weight:bold;">点検日（任意・1日のみなら日付欄非表示）:</label>
+                    <label style="font-size:13px; font-weight:bold;">点検日（任意・1日のみなら日付欄非表示・複数日はプルダウン選択）:</label>
                     <input type="date" id="slot-date-picker">
                     <button type="button" class="btn-secondary btn-small" onclick="addSlotDateDraft()">+ 日付を追加</button>
                     <button type="button" class="btn-secondary btn-small" onclick="clearSlotDateDraft()">日付クリア</button>
@@ -474,6 +474,15 @@
 
                 <div id="fixed-date-notice" class="fixed-date-notice hidden"></div>
 
+                <!-- 複数日指定時：事前設定した日付のみプルダウン選択 -->
+                <div id="input-date-select-group" class="hidden">
+                    <label>点検日（事前設定された日付から選択）</label>
+                    <select id="input-date-select">
+                        <option value="">日付を選択してください</option>
+                    </select>
+                </div>
+
+                <!-- 日付未設定時：任意の日付入力 -->
                 <div id="input-date-group">
                     <label>日付も含めて指定したい場合（任意）</label>
                     <input type="date" id="input-date">
@@ -510,6 +519,7 @@
     let buildingTimeSlots = {}; // { [buildingName]: { start, end, step, dates: [] } }
     let slotDateDraft = [];
     let fixedSingleDate = "";
+    let multiDateOptions = []; // 複数日指定時の候補日配列
     let openRenameBuilding = null;
     let listenersStarted = false;
     let publicSettingsLoaded = false;
@@ -578,7 +588,9 @@
             container.innerHTML = '<span style="font-size:12px; color:#666;">日付未指定（フォームの日付欄は表示）</span>';
             return;
         }
-        const labelNote = slotDateDraft.length === 1 ? '（1日限定：フォームの日付欄を非表示）' : '（複数日：フォームの日付欄を表示）';
+        const labelNote = slotDateDraft.length === 1
+            ? '（1日限定：フォームの日付欄を非表示）'
+            : '（複数日：フォームでプルダウン選択）';
         container.innerHTML = slotDateDraft.map(d => `
             <span class="date-chip">
                 ${escapeHtml(d)}
@@ -752,6 +764,8 @@
         const selectTime = document.getElementById('input-time');
         const hint = document.getElementById('time-slot-hint');
         const dateGroup = document.getElementById('input-date-group');
+        const dateSelectGroup = document.getElementById('input-date-select-group');
+        const dateSelect = document.getElementById('input-date-select');
         const dateInput = document.getElementById('input-date');
         const notice = document.getElementById('fixed-date-notice');
         if (!selectTime) return;
@@ -761,7 +775,9 @@
 
         if (!customCfg) {
             fixedSingleDate = "";
+            multiDateOptions = [];
             selectTime.innerHTML = '<option value="">先に物件を選択してください</option>';
+            if (dateSelectGroup) dateSelectGroup.classList.add('hidden');
             if (dateGroup) dateGroup.classList.remove('hidden');
             if (notice) {
                 notice.classList.add('hidden');
@@ -788,14 +804,38 @@
         const dates = normalizeDates(customCfg.dates);
         if (dates.length === 1) {
             fixedSingleDate = dates[0];
+            multiDateOptions = [];
+            if (dateSelectGroup) dateSelectGroup.classList.add('hidden');
             if (dateGroup) dateGroup.classList.add('hidden');
             if (dateInput) dateInput.value = dates[0];
             if (notice) {
                 notice.classList.remove('hidden');
                 notice.textContent = `📅 点検日：${dates[0]}（1日限定のため日付選択は不要です）`;
             }
+        } else if (dates.length >= 2) {
+            fixedSingleDate = "";
+            multiDateOptions = dates;
+            const prevDate = dateSelect?.value || "";
+            if (dateSelect) {
+                dateSelect.innerHTML = '<option value="">日付を選択してください</option>';
+                dates.forEach(d => {
+                    const opt = document.createElement('option');
+                    opt.value = d;
+                    opt.textContent = d;
+                    if (d === prevDate) opt.selected = true;
+                    dateSelect.appendChild(opt);
+                });
+            }
+            if (dateSelectGroup) dateSelectGroup.classList.remove('hidden');
+            if (dateGroup) dateGroup.classList.add('hidden');
+            if (notice) {
+                notice.classList.remove('hidden');
+                notice.textContent = `📅 点検日候補（${dates.length}日）：プルダウンから選択してください`;
+            }
         } else {
             fixedSingleDate = "";
+            multiDateOptions = [];
+            if (dateSelectGroup) dateSelectGroup.classList.add('hidden');
             if (dateGroup) dateGroup.classList.remove('hidden');
             if (notice) {
                 notice.classList.add('hidden');
@@ -913,7 +953,7 @@
             .then(() => {
                 const dateMsg = dates.length === 1
                     ? `・日付: ${dates[0]}（1日限定）`
-                    : (dates.length > 1 ? `・日付: ${dates.join(', ')}` : '');
+                    : (dates.length > 1 ? `・日付: ${dates.join(', ')}（プルダウン選択）` : '');
                 alert(`「${building}」の時間枠（${start}〜${end}・${step}分刻み${dateMsg}）を保存しました。`);
             })
             .catch((err) => {
@@ -954,7 +994,7 @@
             const dates = normalizeDates(cfg.dates);
             const dateBadge = dates.length === 1
                 ? ` / 📅 ${dates[0]}（1日限定）`
-                : (dates.length > 1 ? ` / 📅 ${dates.join(', ')}` : '');
+                : (dates.length > 1 ? ` / 📅 ${dates.join(', ')}（${dates.length}日選択）` : '');
             const escapedJs = b.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
             return `
                 <div class="slot-list-item">
@@ -1109,7 +1149,7 @@
             const cfg = buildingTimeSlots[building];
             const dates = normalizeDates(cfg?.dates);
             const slotBadge = cfg
-                ? ` <span class="badge">${cfg.start}〜${cfg.end}${dates.length === 1 ? `・${dates[0]}` : ''}</span>`
+                ? ` <span class="badge">${cfg.start}〜${cfg.end}${dates.length === 1 ? `・${dates[0]}` : (dates.length > 1 ? `・${dates.length}日` : '')}</span>`
                 : '';
 
             let renameHtml = '';
@@ -1191,7 +1231,11 @@
         const name = document.getElementById('input-name').value.trim();
         const contact = document.getElementById('input-contact').value.trim();
         const time = document.getElementById('input-time').value;
-        const date = fixedSingleDate || document.getElementById('input-date').value;
+        const date = fixedSingleDate
+            ? fixedSingleDate
+            : (multiDateOptions.length >= 2
+                ? document.getElementById('input-date-select').value
+                : document.getElementById('input-date').value);
         const memo = document.getElementById('input-memo').value.trim();
 
         if (!building) {
@@ -1200,6 +1244,10 @@
         }
         if (!room || !name || !time) {
             alert("部屋番号、お名前、希望時間は必須です。");
+            return;
+        }
+        if (multiDateOptions.length >= 2 && !date) {
+            alert("点検日を選択してください。");
             return;
         }
 
@@ -1244,6 +1292,7 @@
             document.getElementById('input-name').value = '';
             document.getElementById('input-contact').value = '';
             document.getElementById('input-date').value = '';
+            document.getElementById('input-date-select').selectedIndex = 0;
             refreshFormByBuilding();
             document.getElementById('input-memo').value = '';
 
