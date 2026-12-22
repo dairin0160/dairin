@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>点検・予定管理アプリ（物件名変更・手動並び替え・バックアップ対応版）</title>
+    <title>点検・予定管理アプリ（物件別時間枠・バックアップ対応版）</title>
     <!-- FirebaseのCDN（ライブラリ）読み込み -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -148,12 +148,49 @@
         }
         .btn-secondary:hover { background-color: #636e72; }
 
+        .panel-box {
+            background: #f4f7fa;
+            border: 1px solid #d5e0eb;
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin-top: 20px;
+        }
+        .panel-box h3 {
+            margin: 0 0 8px 0;
+            font-size: 16px;
+            color: var(--primary-color);
+        }
+        .slot-form-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 8px;
+            align-items: end;
+        }
+        .slot-form-grid input,
+        .slot-form-grid select,
+        .slot-form-grid button {
+            margin: 0;
+        }
+        .slot-list-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 8px 12px;
+            margin-top: 8px;
+            font-size: 14px;
+        }
+
         .backup-box {
             background: #eef6ff;
             border: 1px solid #b8d8f8;
             border-radius: 8px;
             padding: 14px 16px;
-            margin-top: 24px;
+            margin-top: 20px;
         }
         .backup-box h3 {
             margin: 0 0 8px 0;
@@ -215,6 +252,12 @@
             margin-bottom: 15px;
             font-weight: bold;
         }
+        .slot-hint {
+            font-size: 12px;
+            color: #555;
+            margin-top: -10px;
+            margin-bottom: 14px;
+        }
     </style>
 </head>
 <body>
@@ -223,7 +266,7 @@
     <!-- 管理者ログイン画面 -->
     <div id="login-screen">
         <h2>🔒 管理者ログイン</h2>
-        <p>メイン画面を表示するにはパスワードを入力してください。（初期パスワード: <code>0160</code>）</p>
+        <p>メイン画面を表示するにはパスワードを入力してください。（初期パスワード: <code>1234</code>）</p>
         <input type="password" id="password-input" placeholder="パスワードを入力">
         <button onclick="checkPassword()">ログイン</button>
         <p id="login-error" style="color: red; font-size: 14px;"></p>
@@ -244,6 +287,41 @@
                 <p>データを読み込み中...</p>
             </div>
             <button onclick="addSampleData()" style="background-color: #27ae60; margin-top: 20px;">+ テストデータをクラウドに追加</button>
+
+            <!-- 物件別・希望時間枠設定 -->
+            <div class="panel-box">
+                <h3>⏱️ 物件別・希望時間枠設定（同じQRコードで反映）</h3>
+                <p style="margin: 0 0 10px 0; font-size: 13px; color: #555;">
+                    物件ごとに選択できる時間帯を設定できます。未設定の物件はデフォルト（09:00〜18:00・15分刻み）になります。
+                </p>
+                <div class="slot-form-grid">
+                    <div>
+                        <label style="font-size:12px;">物件名</label>
+                        <input type="text" id="slot-building" list="slot-building-datalist" placeholder="例：〇〇ハイツ">
+                        <datalist id="slot-building-datalist"></datalist>
+                    </div>
+                    <div>
+                        <label style="font-size:12px;">開始</label>
+                        <input type="time" id="slot-start" value="09:00">
+                    </div>
+                    <div>
+                        <label style="font-size:12px;">終了</label>
+                        <input type="time" id="slot-end" value="18:00">
+                    </div>
+                    <div>
+                        <label style="font-size:12px;">間隔</label>
+                        <select id="slot-step">
+                            <option value="15" selected>15分</option>
+                            <option value="30">30分</option>
+                            <option value="60">60分</option>
+                        </select>
+                    </div>
+                    <div>
+                        <button onclick="saveBuildingTimeSlot()">保存</button>
+                    </div>
+                </div>
+                <div id="time-slot-list"></div>
+            </div>
 
             <!-- Googleドライブ保存・バックアップ＆復元セクション -->
             <div class="backup-box">
@@ -281,8 +359,11 @@
             <!-- 入力フォーム -->
             <div style="background: #fafafa; padding: 15px; border: 1px dashed #ccc; border-radius: 6px;">
                 <h3 style="margin-top: 0; color: var(--primary-color);">✍️ 入力フォーム</h3>
-                <label>建物名</label>
-                <input type="text" id="input-building" placeholder="例：〇〇ハイツ">
+                <label>建物名（登録済み物件から選択）</label>
+                <select id="input-building-select" onchange="onBuildingSelectChange()">
+                    <option value="">手入力する / 選択してください</option>
+                </select>
+                <input type="text" id="input-building" placeholder="例：〇〇ハイツ" oninput="refreshTimeOptionsForBuilding()">
                 
                 <label>部屋番号</label>
                 <input type="text" id="input-room" placeholder="例：201号室">
@@ -297,6 +378,7 @@
                 <select id="input-time">
                     <option value="">時間を選択してください</option>
                 </select>
+                <div id="time-slot-hint" class="slot-hint">適用中: デフォルト（09:00〜18:00・15分刻み）</div>
                 <div class="note-text">※点検日が1日の場合は時間のみご指定ください。</div>
 
                 <label>日付も含めて指定したい場合（任意）</label>
@@ -326,13 +408,17 @@
     firebase.initializeApp(firebaseConfig);
     const db = firebase.firestore();
 
+    const DEFAULT_SLOT_CONFIG = { start: "09:00", end: "18:00", step: 15 };
+
     let schedules = [];
     let propertyOrder = []; // 物件の手動並び順（物件名の配列）
+    let buildingTimeSlots = {}; // { [buildingName]: { start, end, step } }
     let openRenameBuilding = null; // 現在名前変更フォームを開いている物件名
     let listenersStarted = false; // 二重監視防止フラグ
+    let publicSettingsLoaded = false;
 
     window.onload = function() {
-        generateTimeOptions();
+        refreshTimeOptionsForBuilding();
 
         const urlParams = new URLSearchParams(window.location.search);
         
@@ -341,9 +427,10 @@
             document.getElementById('main-screen').classList.remove('hidden');
             document.getElementById('nav-tabs-container').classList.add('hidden');
             document.getElementById('qr-generator-section').classList.add('hidden');
-            document.getElementById('form-description').innerText = "必要事項を入力して送信してください。";
+            document.getElementById('form-description').innerText = "建物名を選ぶと、その物件の希望時間枠が表示されます。";
             document.getElementById('section-dashboard').classList.add('hidden');
             document.getElementById('section-qr').classList.remove('hidden');
+            loadPublicBuildingSettings();
         } else {
             if(window.location.protocol.startsWith('http')) {
                 let baseUrl = window.location.href.split('?')[0];
@@ -356,25 +443,124 @@
         }
     };
 
-    function generateTimeOptions() {
+    function timeToMinutes(hhmm) {
+        if (!hhmm || !hhmm.includes(":")) return null;
+        const [h, m] = hhmm.split(":").map(Number);
+        if (Number.isNaN(h) || Number.isNaN(m)) return null;
+        return h * 60 + m;
+    }
+
+    function minutesToTime(totalMin) {
+        const h = Math.floor(totalMin / 60);
+        const m = totalMin % 60;
+        return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+
+    function buildTimeSlotArray(cfg) {
+        const startMin = timeToMinutes(cfg?.start) ?? timeToMinutes(DEFAULT_SLOT_CONFIG.start);
+        const endMin = timeToMinutes(cfg?.end) ?? timeToMinutes(DEFAULT_SLOT_CONFIG.end);
+        const step = Number(cfg?.step) || DEFAULT_SLOT_CONFIG.step;
+        if (endMin < startMin || step <= 0) return [];
+
+        const list = [];
+        for (let t = startMin; t <= endMin; t += step) {
+            list.push(minutesToTime(t));
+        }
+        return list;
+    }
+
+    function refreshTimeOptionsForBuilding() {
+        const building = (document.getElementById('input-building')?.value || "").trim();
         const select = document.getElementById('input-time');
-        const startHour = 9;
-        const endHour = 18;
+        const hint = document.getElementById('time-slot-hint');
+        if (!select) return;
 
-        for (let h = startHour; h <= endHour; h++) {
-            for (let m = 0; m < 60; m += 15) {
-                if (h === endHour && m > 0) break;
+        const prevValue = select.value;
+        const customCfg = building && buildingTimeSlots[building] ? buildingTimeSlots[building] : null;
+        const activeCfg = customCfg || DEFAULT_SLOT_CONFIG;
+        const slots = buildTimeSlotArray(activeCfg);
 
-                const hourStr = String(h).padStart(2, '0');
-                const minStr = String(m).padStart(2, '0');
-                const timeStr = `${hourStr}:${minStr}`;
+        select.innerHTML = '<option value="">時間を選択してください</option>';
+        slots.forEach(timeStr => {
+            const option = document.createElement('option');
+            option.value = timeStr;
+            option.textContent = timeStr;
+            select.appendChild(option);
+        });
 
-                const option = document.createElement('option');
-                option.value = timeStr;
-                option.textContent = timeStr;
-                select.appendChild(option);
+        if (prevValue && slots.includes(prevValue)) {
+            select.value = prevValue;
+        }
+
+        if (hint) {
+            if (customCfg) {
+                hint.textContent = `適用中: ${building}（${customCfg.start}〜${customCfg.end}・${customCfg.step}分刻み）`;
+            } else {
+                hint.textContent = `適用中: デフォルト（${DEFAULT_SLOT_CONFIG.start}〜${DEFAULT_SLOT_CONFIG.end}・${DEFAULT_SLOT_CONFIG.step}分刻み）`;
             }
         }
+    }
+
+    function syncBuildingSelectors() {
+        const nameSet = new Set([
+            ...propertyOrder,
+            ...Object.keys(buildingTimeSlots),
+            ...schedules.map(s => s.building).filter(Boolean)
+        ]);
+        const names = Array.from(nameSet);
+
+        const datalist = document.getElementById('slot-building-datalist');
+        if (datalist) {
+            datalist.innerHTML = names.map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+        }
+
+        const select = document.getElementById('input-building-select');
+        if (select) {
+            const currentVal = document.getElementById('input-building')?.value || "";
+            select.innerHTML = '<option value="">手入力する / 選択してください</option>';
+            names.forEach(n => {
+                const opt = document.createElement('option');
+                opt.value = n;
+                opt.textContent = n;
+                if (n === currentVal) opt.selected = true;
+                select.appendChild(opt);
+            });
+        }
+    }
+
+    function onBuildingSelectChange() {
+        const select = document.getElementById('input-building-select');
+        const input = document.getElementById('input-building');
+        if (select && input && select.value) {
+            input.value = select.value;
+        }
+        refreshTimeOptionsForBuilding();
+    }
+
+    function escapeHtml(str) {
+        return String(str || "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    // QRフォーム（?form=open）向けに時間枠設定・物件一覧を読み込み
+    function loadPublicBuildingSettings() {
+        if (publicSettingsLoaded) return;
+        publicSettingsLoaded = true;
+
+        db.collection("settings").doc("buildingTimeSlots").onSnapshot((doc) => {
+            buildingTimeSlots = (doc.exists && doc.data()?.slots) ? doc.data().slots : {};
+            syncBuildingSelectors();
+            refreshTimeOptionsForBuilding();
+        }, (err) => console.error("時間枠設定取得エラー:", err));
+
+        db.collection("settings").doc("propertyOrder").onSnapshot((doc) => {
+            propertyOrder = (doc.exists && Array.isArray(doc.data()?.order)) ? doc.data().order : [];
+            syncBuildingSelectors();
+        }, (err) => console.error("物件順取得エラー:", err));
     }
 
     function checkPassword() {
@@ -400,6 +586,8 @@
             document.getElementById('section-qr').classList.remove('hidden');
             document.getElementById('tab-dashboard').classList.remove('active');
             document.getElementById('tab-qr').classList.add('active');
+            syncBuildingSelectors();
+            refreshTimeOptionsForBuilding();
         }
     }
 
@@ -407,19 +595,19 @@
         if (listenersStarted) return;
         listenersStarted = true;
 
-        // 物件の並び順設定をリアルタイム監視
         db.collection("settings").doc("propertyOrder").onSnapshot((doc) => {
-            if (doc.exists && Array.isArray(doc.data().order)) {
-                propertyOrder = doc.data().order;
-            } else {
-                propertyOrder = [];
-            }
+            propertyOrder = (doc.exists && Array.isArray(doc.data().order)) ? doc.data().order : [];
+            syncBuildingSelectors();
             renderDashboard();
-        }, (error) => {
-            console.error("並び順取得エラー: ", error);
-        });
+        }, (error) => console.error("並び順取得エラー: ", error));
 
-        // スケジュールデータをリアルタイム監視
+        db.collection("settings").doc("buildingTimeSlots").onSnapshot((doc) => {
+            buildingTimeSlots = (doc.exists && doc.data()?.slots) ? doc.data().slots : {};
+            renderTimeSlotList();
+            syncBuildingSelectors();
+            refreshTimeOptionsForBuilding();
+        }, (error) => console.error("時間枠取得エラー: ", error));
+
         db.collection("schedules").onSnapshot((snapshot) => {
             schedules = [];
             snapshot.forEach((doc) => {
@@ -427,13 +615,63 @@
                 data.id = doc.id;
                 schedules.push(data);
             });
+            syncBuildingSelectors();
             renderDashboard();
-        }, (error) => {
-            console.error("データ取得エラー: ", error);
-        });
+        }, (error) => console.error("データ取得エラー: ", error));
     }
 
-    // 現在の物件一覧を、手動設定された並び順で返す
+    function saveBuildingTimeSlot() {
+        const building = document.getElementById('slot-building').value.trim();
+        const start = document.getElementById('slot-start').value;
+        const end = document.getElementById('slot-end').value;
+        const step = Number(document.getElementById('slot-step').value) || 15;
+
+        if (!building) {
+            alert("物件名を入力してください。");
+            return;
+        }
+        if (timeToMinutes(end) < timeToMinutes(start)) {
+            alert("終了時間は開始時間以降にしてください。");
+            return;
+        }
+
+        const nextSlots = { ...buildingTimeSlots, [building]: { start, end, step } };
+        db.collection("settings").doc("buildingTimeSlots").set({ slots: nextSlots })
+            .then(() => alert(`「${building}」の時間枠（${start}〜${end}・${step}分刻み）を保存しました。`))
+            .catch((err) => {
+                console.error("時間枠保存エラー:", err);
+                alert("時間枠の保存に失敗しました。");
+            });
+    }
+
+    function deleteBuildingTimeSlot(building) {
+        if (!confirm(`「${building}」の個別時間枠を削除してデフォルトに戻しますか？`)) return;
+        const nextSlots = { ...buildingTimeSlots };
+        delete nextSlots[building];
+        db.collection("settings").doc("buildingTimeSlots").set({ slots: nextSlots })
+            .catch((err) => console.error("時間枠削除エラー:", err));
+    }
+
+    function renderTimeSlotList() {
+        const container = document.getElementById('time-slot-list');
+        if (!container) return;
+        const keys = Object.keys(buildingTimeSlots);
+        if (keys.length === 0) {
+            container.innerHTML = '<p style="font-size:13px; color:#666; margin:8px 0 0 0;">個別設定はまだありません。</p>';
+            return;
+        }
+        container.innerHTML = keys.map(b => {
+            const cfg = buildingTimeSlots[b];
+            const escapedJs = b.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+            return `
+                <div class="slot-list-item">
+                    <div><strong>🏢 ${escapeHtml(b)}</strong>：${escapeHtml(cfg.start)} 〜 ${escapeHtml(cfg.end)}（${cfg.step}分刻み）</div>
+                    <button class="btn-danger btn-small" onclick="deleteBuildingTimeSlot('${escapedJs}')">解除</button>
+                </div>
+            `;
+        }).join('');
+    }
+
     function getSortedBuildingNames(grouped) {
         const currentBuildings = Object.keys(grouped);
         const ordered = [];
@@ -457,9 +695,7 @@
         propertyOrder = newOrder;
         db.collection("settings").doc("propertyOrder").set({
             order: newOrder
-        }).catch((error) => {
-            console.error("並び順保存エラー: ", error);
-        });
+        }).catch((error) => console.error("並び順保存エラー: ", error));
     }
 
     function movePropertyUp(buildingName) {
@@ -522,12 +758,14 @@
         const updatedOrder = [];
         propertyOrder.forEach(name => {
             const mapped = (name === oldName) ? newName : name;
-            if (!updatedOrder.includes(mapped)) {
-                updatedOrder.push(mapped);
-            }
+            if (!updatedOrder.includes(mapped)) updatedOrder.push(mapped);
         });
-        if (!updatedOrder.includes(newName)) {
-            updatedOrder.push(newName);
+        if (!updatedOrder.includes(newName)) updatedOrder.push(newName);
+
+        if (buildingTimeSlots[oldName] && !buildingTimeSlots[newName]) {
+            const nextSlots = { ...buildingTimeSlots, [newName]: buildingTimeSlots[oldName] };
+            delete nextSlots[oldName];
+            batch.set(db.collection("settings").doc("buildingTimeSlots"), { slots: nextSlots });
         }
 
         batch.commit().then(() => {
@@ -552,9 +790,7 @@
 
         const grouped = {};
         schedules.forEach(item => {
-            if (!grouped[item.building]) {
-                grouped[item.building] = [];
-            }
+            if (!grouped[item.building]) grouped[item.building] = [];
             grouped[item.building].push(item);
         });
 
@@ -570,13 +806,16 @@
             const isLast = index === sortedBuildings.length - 1;
             const isRenaming = openRenameBuilding === building;
             const encodedBuilding = encodeURIComponent(building);
-            const escapedAttrBuilding = building.replace(/'/g, "\\'").replace(/"/g, "&quot;");
+            const escapedAttrBuilding = building.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+            const slotBadge = buildingTimeSlots[building]
+                ? ` <span class="badge">${buildingTimeSlots[building].start}〜${buildingTimeSlots[building].end}</span>`
+                : '';
 
             let renameHtml = '';
             if (isRenaming) {
                 renameHtml = `
                     <div class="rename-area">
-                        <input type="text" id="rename-input-${encodedBuilding}" value="${escapedAttrBuilding}" placeholder="統一したい物件名を入力">
+                        <input type="text" id="rename-input-${encodedBuilding}" value="${escapeHtml(building)}" placeholder="統一したい物件名を入力">
                         <button class="btn-small" onclick="renameProperty('${escapedAttrBuilding}')">確定</button>
                         <button class="btn-secondary btn-small" onclick="toggleRenameProperty('${escapedAttrBuilding}')">取消</button>
                     </div>
@@ -585,7 +824,7 @@
 
             let headerHtml = `
                 <div class="folder-header">
-                    <h3>🏢 ${building} (${grouped[building].length}件)</h3>
+                    <h3>🏢 ${escapeHtml(building)} (${grouped[building].length}件)${slotBadge}</h3>
                     <div class="folder-actions">
                         <button class="btn-secondary btn-small" onclick="movePropertyUp('${escapedAttrBuilding}')" ${isFirst ? 'disabled style="opacity:0.4;cursor:default;"' : ''} title="上へ移動">↑</button>
                         <button class="btn-secondary btn-small" onclick="movePropertyDown('${escapedAttrBuilding}')" ${isLast ? 'disabled style="opacity:0.4;cursor:default;"' : ''} title="下へ移動">↓</button>
@@ -598,15 +837,15 @@
             
             let itemsHtml = '';
             grouped[building].forEach(sch => {
-                let timeDisplay = sch.time ? `⏰ ${sch.time}` : '時間未設定';
-                let dateDisplay = sch.date ? `(📅 ${sch.date})` : '';
-                let memoText = sch.memo ? sch.memo : '（なし）';
+                let timeDisplay = sch.time ? `⏰ ${escapeHtml(sch.time)}` : '時間未設定';
+                let dateDisplay = sch.date ? `(📅 ${escapeHtml(sch.date)})` : '';
+                let memoText = sch.memo ? escapeHtml(sch.memo) : '（なし）';
                 
                 itemsHtml += `
                     <div class="schedule-item" id="item-${sch.id}">
                         <div class="schedule-main">
                             <div>
-                                <strong>${sch.room}</strong> - ${sch.name}様 (${sch.contact})
+                                <strong>${escapeHtml(sch.room)}</strong> - ${escapeHtml(sch.name)}様 (${escapeHtml(sch.contact)})
                             </div>
                             <div style="display: flex; align-items: center; gap: 10px;">
                                 <div class="badge">${timeDisplay} ${dateDisplay}</div>
@@ -619,7 +858,7 @@
                                 <button class="btn-small" style="background-color: #7f8c8d;" onclick="toggleMemoEdit('${sch.id}')">✏️ メモ編集</button>
                             </div>
                             <div id="memo-edit-${sch.id}" class="memo-input-area hidden">
-                                <input type="text" id="memo-input-${sch.id}" value="${sch.memo || ''}" placeholder="メモを入力...">
+                                <input type="text" id="memo-input-${sch.id}" value="${escapeHtml(sch.memo || '')}" placeholder="メモを入力...">
                                 <button class="btn-small" onclick="saveMemo('${sch.id}')">保存</button>
                             </div>
                         </div>
@@ -655,22 +894,17 @@
         }
 
         db.collection("schedules").add({
-            building: building,
-            room: room,
-            name: name,
-            contact: contact,
-            time: time,
-            date: date,
-            memo: memo,
+            building, room, name, contact, time, date, memo,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         }).then(() => {
             alert("送信が完了しました！");
             
             document.getElementById('input-building').value = '';
+            document.getElementById('input-building-select').selectedIndex = 0;
             document.getElementById('input-room').value = '';
             document.getElementById('input-name').value = '';
             document.getElementById('input-contact').value = '';
-            document.getElementById('input-time').selectedIndex = 0;
+            refreshTimeOptionsForBuilding();
             document.getElementById('input-date').value = '';
             document.getElementById('input-memo').value = '';
 
@@ -750,11 +984,11 @@
         URL.revokeObjectURL(url);
     }
 
-    // 1. JSONバックアップ出力（完全復元用）
     function exportBackupJSON() {
         const backupData = {
             exportedAt: new Date().toISOString(),
             propertyOrder: propertyOrder,
+            buildingTimeSlots: buildingTimeSlots,
             schedules: schedules.map(item => ({
                 id: item.id,
                 building: item.building || "",
@@ -771,7 +1005,6 @@
         triggerDownload(blob, `点検予定バックアップ_${getTodayString()}.json`);
     }
 
-    // 2. CSV出力（Googleスプレッドシート・Excel用）
     function exportBackupCSV() {
         const headers = ["建物名", "部屋番号", "お名前", "連絡先", "希望時間", "日付", "メモ"];
         const escapeCsv = (val) => `"${String(val || "").replace(/"/g, '""')}"`;
@@ -786,13 +1019,11 @@
             escapeCsv(item.memo)
         ].join(","));
 
-        // UTF-8 BOM付きでExcel・スプレッドシートの文字化け防止
         const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\r\n");
         const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
         triggerDownload(blob, `点検予定一覧_${getTodayString()}.csv`);
     }
 
-    // 3. JSONファイルから復元
     function importBackupJSON(event) {
         const file = event.target.files[0];
         if (!file) return;
@@ -829,6 +1060,11 @@
                 if (Array.isArray(parsed.propertyOrder)) {
                     batch.set(db.collection("settings").doc("propertyOrder"), {
                         order: parsed.propertyOrder
+                    });
+                }
+                if (parsed.buildingTimeSlots && typeof parsed.buildingTimeSlots === "object") {
+                    batch.set(db.collection("settings").doc("buildingTimeSlots"), {
+                        slots: parsed.buildingTimeSlots
                     });
                 }
 
