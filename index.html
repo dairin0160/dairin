@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>点検・予定管理アプリ（物件別日付・時間枠・重複検出対応版）</title>
+    <title>点検・予定管理アプリ（物件プルダウン限定・日付時間枠対応版）</title>
     <!-- FirebaseのCDN（ライブラリ）読み込み -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -49,6 +49,10 @@
             font-weight: bold;
         }
         button:hover { background-color: #2980b9; }
+        button:disabled {
+            background-color: #bdc3c7;
+            cursor: not-allowed;
+        }
 
         .conflict-banner {
             background: #fdecea;
@@ -370,9 +374,9 @@
 
             <!-- 物件別・希望時間枠＆日付設定 -->
             <div class="panel-box">
-                <h3>⏱️ 物件別・日付＆希望時間枠設定（同じQRコードで反映）</h3>
+                <h3>⏱️ 物件別・日付＆希望時間枠設定（入力フォームの選択肢と連動）</h3>
                 <p style="margin: 0 0 10px 0; font-size: 13px; color: #555;">
-                    物件ごとに時間帯と点検日を設定できます。<strong>日付を1日だけ追加すると、入力フォームから日付選択欄が自動で消えます。</strong>
+                    ここで登録した物件のみ、入力フォームのプルダウンに表示されます。<strong>日付を1日だけ追加すると、入力フォームから日付選択欄が自動で消えます。</strong>
                 </p>
                 <div class="slot-form-grid">
                     <div>
@@ -446,11 +450,11 @@
             <!-- 入力フォーム -->
             <div style="background: #fafafa; padding: 15px; border: 1px dashed #ccc; border-radius: 6px;">
                 <h3 style="margin-top: 0; color: var(--primary-color);">✍️ 入力フォーム</h3>
-                <label>建物名（登録済み物件から選択）</label>
-                <select id="input-building-select" onchange="onBuildingSelectChange()">
-                    <option value="">手入力する / 選択してください</option>
+                <label>建物名（事前設定済みの物件から選択）</label>
+                <select id="input-building-select" onchange="refreshFormByBuilding()">
+                    <option value="">物件を選択してください</option>
                 </select>
-                <input type="text" id="input-building" placeholder="例：〇〇ハイツ" oninput="refreshFormByBuilding()">
+                <div id="building-empty-notice" class="note-text hidden">※事前に時間枠が設定された物件がありません。管理画面で物件を登録してください。</div>
                 
                 <label>部屋番号</label>
                 <input type="text" id="input-room" placeholder="例：201号室">
@@ -465,7 +469,7 @@
                 <select id="input-time">
                     <option value="">時間を選択してください</option>
                 </select>
-                <div id="time-slot-hint" class="slot-hint">適用中: デフォルト（09:00〜18:00・15分刻み）</div>
+                <div id="time-slot-hint" class="slot-hint">適用中: 物件を選択してください</div>
                 <div class="note-text">※点検日が1日の場合は時間のみご指定ください。</div>
 
                 <div id="fixed-date-notice" class="fixed-date-notice hidden"></div>
@@ -478,7 +482,7 @@
                 <label>メモ（自由記入）</label>
                 <input type="text" id="input-memo" placeholder="例：9:00〜10:00、1日不在等。">
 
-                <button onclick="submitForm()">データを送信する</button>
+                <button id="submit-form-btn" onclick="submitForm()">データを送信する</button>
             </div>
         </div>
     </div>
@@ -504,8 +508,8 @@
     let schedules = [];
     let propertyOrder = [];
     let buildingTimeSlots = {}; // { [buildingName]: { start, end, step, dates: [] } }
-    let slotDateDraft = []; // 管理画面で編集中の日付配列
-    let fixedSingleDate = ""; // 1日指定物件の自動適用日
+    let slotDateDraft = [];
+    let fixedSingleDate = "";
     let openRenameBuilding = null;
     let listenersStarted = false;
     let publicSettingsLoaded = false;
@@ -513,6 +517,7 @@
 
     window.onload = function() {
         renderSlotDateChips();
+        syncBuildingSelectors();
         refreshFormByBuilding();
 
         const urlParams = new URLSearchParams(window.location.search);
@@ -690,35 +695,98 @@
         return list;
     }
 
+    function getConfiguredBuildings() {
+        const configured = Object.keys(buildingTimeSlots);
+        const ordered = [];
+        propertyOrder.forEach(name => {
+            if (configured.includes(name) && !ordered.includes(name)) ordered.push(name);
+        });
+        configured.forEach(name => {
+            if (!ordered.includes(name)) ordered.push(name);
+        });
+        return ordered;
+    }
+
+    function syncBuildingSelectors() {
+        const allKnownNames = Array.from(new Set([
+            ...propertyOrder,
+            ...Object.keys(buildingTimeSlots),
+            ...schedules.map(s => s.building).filter(Boolean)
+        ]));
+        const datalist = document.getElementById('slot-building-datalist');
+        if (datalist) {
+            datalist.innerHTML = allKnownNames.map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+        }
+
+        const configuredNames = getConfiguredBuildings();
+        const select = document.getElementById('input-building-select');
+        const emptyNotice = document.getElementById('building-empty-notice');
+        const submitBtn = document.getElementById('submit-form-btn');
+
+        if (select) {
+            const currentVal = select.value;
+            if (configuredNames.length === 0) {
+                select.innerHTML = '<option value="">登録済み物件がありません</option>';
+                select.disabled = true;
+                if (emptyNotice) emptyNotice.classList.remove('hidden');
+                if (submitBtn) submitBtn.disabled = true;
+            } else {
+                select.disabled = false;
+                select.innerHTML = '<option value="">物件を選択してください</option>';
+                configuredNames.forEach(n => {
+                    const opt = document.createElement('option');
+                    opt.value = n;
+                    opt.textContent = n;
+                    if (n === currentVal) opt.selected = true;
+                    select.appendChild(opt);
+                });
+                if (emptyNotice) emptyNotice.classList.add('hidden');
+                if (submitBtn) submitBtn.disabled = false;
+            }
+        }
+    }
+
     function refreshFormByBuilding() {
-        const building = (document.getElementById('input-building')?.value || "").trim();
-        const select = document.getElementById('input-time');
+        const selectBuilding = document.getElementById('input-building-select');
+        const building = (selectBuilding?.value || "").trim();
+        const selectTime = document.getElementById('input-time');
         const hint = document.getElementById('time-slot-hint');
         const dateGroup = document.getElementById('input-date-group');
         const dateInput = document.getElementById('input-date');
         const notice = document.getElementById('fixed-date-notice');
-        if (!select) return;
+        if (!selectTime) return;
 
-        const prevValue = select.value;
+        const prevTime = selectTime.value;
         const customCfg = building && buildingTimeSlots[building] ? buildingTimeSlots[building] : null;
-        const activeCfg = customCfg || DEFAULT_SLOT_CONFIG;
-        const slots = buildTimeSlotArray(activeCfg);
 
-        select.innerHTML = '<option value="">時間を選択してください</option>';
+        if (!customCfg) {
+            fixedSingleDate = "";
+            selectTime.innerHTML = '<option value="">先に物件を選択してください</option>';
+            if (dateGroup) dateGroup.classList.remove('hidden');
+            if (notice) {
+                notice.classList.add('hidden');
+                notice.textContent = '';
+            }
+            if (hint) {
+                hint.textContent = "適用中: 物件を選択してください";
+            }
+            return;
+        }
+
+        const slots = buildTimeSlotArray(customCfg);
+        selectTime.innerHTML = '<option value="">時間を選択してください</option>';
         slots.forEach(timeStr => {
             const option = document.createElement('option');
             option.value = timeStr;
             option.textContent = timeStr;
-            select.appendChild(option);
+            selectTime.appendChild(option);
         });
-
-        if (prevValue && slots.includes(prevValue)) {
-            select.value = prevValue;
+        if (prevTime && slots.includes(prevTime)) {
+            selectTime.value = prevTime;
         }
 
-        const dates = normalizeDates(customCfg?.dates);
+        const dates = normalizeDates(customCfg.dates);
         if (dates.length === 1) {
-            // 日付が1日のみの場合は日付選択欄を非表示にし、自動適用
             fixedSingleDate = dates[0];
             if (dateGroup) dateGroup.classList.add('hidden');
             if (dateInput) dateInput.value = dates[0];
@@ -736,49 +804,9 @@
         }
 
         if (hint) {
-            if (customCfg) {
-                const dateInfo = dates.length > 1 ? `・対象日: ${dates.join(', ')}` : '';
-                hint.textContent = `適用中: ${building}（${customCfg.start}〜${customCfg.end}・${customCfg.step}分刻み${dateInfo}）`;
-            } else {
-                hint.textContent = `適用中: デフォルト（${DEFAULT_SLOT_CONFIG.start}〜${DEFAULT_SLOT_CONFIG.end}・${DEFAULT_SLOT_CONFIG.step}分刻み）`;
-            }
+            const dateInfo = dates.length > 1 ? `・対象日: ${dates.join(', ')}` : '';
+            hint.textContent = `適用中: ${building}（${customCfg.start}〜${customCfg.end}・${customCfg.step}分刻み${dateInfo}）`;
         }
-    }
-
-    function syncBuildingSelectors() {
-        const nameSet = new Set([
-            ...propertyOrder,
-            ...Object.keys(buildingTimeSlots),
-            ...schedules.map(s => s.building).filter(Boolean)
-        ]);
-        const names = Array.from(nameSet);
-
-        const datalist = document.getElementById('slot-building-datalist');
-        if (datalist) {
-            datalist.innerHTML = names.map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
-        }
-
-        const select = document.getElementById('input-building-select');
-        if (select) {
-            const currentVal = document.getElementById('input-building')?.value || "";
-            select.innerHTML = '<option value="">手入力する / 選択してください</option>';
-            names.forEach(n => {
-                const opt = document.createElement('option');
-                opt.value = n;
-                opt.textContent = n;
-                if (n === currentVal) opt.selected = true;
-                select.appendChild(opt);
-            });
-        }
-    }
-
-    function onBuildingSelectChange() {
-        const select = document.getElementById('input-building-select');
-        const input = document.getElementById('input-building');
-        if (select && input && select.value) {
-            input.value = select.value;
-        }
-        refreshFormByBuilding();
     }
 
     function escapeHtml(str) {
@@ -803,6 +831,7 @@
         db.collection("settings").doc("propertyOrder").onSnapshot((doc) => {
             propertyOrder = (doc.exists && Array.isArray(doc.data()?.order)) ? doc.data().order : [];
             syncBuildingSelectors();
+            refreshFormByBuilding();
         }, (err) => console.error("物件順取得エラー:", err));
     }
 
@@ -905,7 +934,7 @@
     }
 
     function deleteBuildingTimeSlot(building) {
-        if (!confirm(`「${building}」の個別時間枠を削除してデフォルトに戻しますか？`)) return;
+        if (!confirm(`「${building}」の個別時間枠を削除しますか？（入力フォームの選択肢からも外れます）`)) return;
         const nextSlots = { ...buildingTimeSlots };
         delete nextSlots[building];
         db.collection("settings").doc("buildingTimeSlots").set({ slots: nextSlots })
@@ -917,7 +946,7 @@
         if (!container) return;
         const keys = Object.keys(buildingTimeSlots);
         if (keys.length === 0) {
-            container.innerHTML = '<p style="font-size:13px; color:#666; margin:8px 0 0 0;">個別設定はまだありません。</p>';
+            container.innerHTML = '<p style="font-size:13px; color:#666; margin:8px 0 0 0;">個別設定はまだありません。登録すると入力フォームのプルダウンに表示されます。</p>';
             return;
         }
         container.innerHTML = keys.map(b => {
@@ -1157,7 +1186,7 @@
     }
 
     async function submitForm() {
-        const building = document.getElementById('input-building').value.trim();
+        const building = document.getElementById('input-building-select').value.trim();
         const room = document.getElementById('input-room').value.trim();
         const name = document.getElementById('input-name').value.trim();
         const contact = document.getElementById('input-contact').value.trim();
@@ -1165,8 +1194,12 @@
         const date = fixedSingleDate || document.getElementById('input-date').value;
         const memo = document.getElementById('input-memo').value.trim();
 
-        if (!building || !room || !name || !time) {
-            alert("建物名、部屋番号、お名前、希望時間は必須です。");
+        if (!building) {
+            alert("建物名を選択してください。");
+            return;
+        }
+        if (!room || !name || !time) {
+            alert("部屋番号、お名前、希望時間は必須です。");
             return;
         }
 
@@ -1192,10 +1225,10 @@
             const ok = confirm(
                 `⚠️ ダブルブッキングの可能性があります\n` +
                 `「${building}」の ${dateLabel}${time} には既に ${matchedCount} 件の予定があります。\n` +
-                `1件終了次第お伺いさせていただきます。\n` +
-                `それでもよろしければ、登録。\n` +
+                `${matchedCount} 件終了次第お伺いいたします。\n` +
+                `それでもよろしければ、OK。\n` +
                 `その他時間を希望の際はキャンセルをお願いいたします。\n` +
-                `また、複数被りがあり対応し兼ねる場合はこちらからお電話させていただきます。ご了承願います。`
+                `不明な点等ございましたら案内チラシの電話番号までお問い合わせください。`
             );
             if (!ok) return;
         }
@@ -1206,7 +1239,6 @@
         }).then(() => {
             alert("送信が完了しました！");
             
-            document.getElementById('input-building').value = '';
             document.getElementById('input-building-select').selectedIndex = 0;
             document.getElementById('input-room').value = '';
             document.getElementById('input-name').value = '';
