@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>点検・予定管理アプリ（物件別時間枠・重複検出・バックアップ対応版）</title>
+    <title>点検・予定管理アプリ（物件別日付・時間枠・重複検出対応版）</title>
     <!-- FirebaseのCDN（ライブラリ）読み込み -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -203,6 +203,43 @@
         .slot-form-grid button {
             margin: 0;
         }
+        .slot-dates-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            margin-top: 10px;
+        }
+        .slot-dates-row input[type="date"] {
+            width: auto;
+            margin: 0;
+            padding: 8px 10px;
+            font-size: 14px;
+        }
+        .date-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+        .date-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: #dce9f5;
+            color: #1f3a52;
+            padding: 4px 10px;
+            border-radius: 14px;
+            font-size: 13px;
+        }
+        .date-chip button {
+            width: auto;
+            margin: 0;
+            padding: 0 4px;
+            background: transparent;
+            color: #1f3a52;
+            font-size: 14px;
+        }
         .slot-list-item {
             display: flex;
             justify-content: space-between;
@@ -284,6 +321,16 @@
             margin-bottom: 15px;
             font-weight: bold;
         }
+        .fixed-date-notice {
+            background: #eef6ff;
+            border: 1px solid #b8d8f8;
+            color: #1f3a52;
+            padding: 10px 12px;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 14px;
+        }
         .slot-hint {
             font-size: 12px;
             color: #555;
@@ -321,11 +368,11 @@
             </div>
             <button onclick="addSampleData()" style="background-color: #27ae60; margin-top: 20px;">+ テストデータをクラウドに追加</button>
 
-            <!-- 物件別・希望時間枠設定 -->
+            <!-- 物件別・希望時間枠＆日付設定 -->
             <div class="panel-box">
-                <h3>⏱️ 物件別・希望時間枠設定（同じQRコードで反映）</h3>
+                <h3>⏱️ 物件別・日付＆希望時間枠設定（同じQRコードで反映）</h3>
                 <p style="margin: 0 0 10px 0; font-size: 13px; color: #555;">
-                    物件ごとに選択できる時間帯を設定できます。未設定の物件はデフォルト（09:00〜18:00・15分刻み）になります。
+                    物件ごとに時間帯と点検日を設定できます。<strong>日付を1日だけ追加すると、入力フォームから日付選択欄が自動で消えます。</strong>
                 </p>
                 <div class="slot-form-grid">
                     <div>
@@ -353,6 +400,13 @@
                         <button onclick="saveBuildingTimeSlot()">保存</button>
                     </div>
                 </div>
+                <div class="slot-dates-row">
+                    <label style="font-size:13px; font-weight:bold;">点検日（任意・1日のみなら日付欄非表示）:</label>
+                    <input type="date" id="slot-date-picker">
+                    <button type="button" class="btn-secondary btn-small" onclick="addSlotDateDraft()">+ 日付を追加</button>
+                    <button type="button" class="btn-secondary btn-small" onclick="clearSlotDateDraft()">日付クリア</button>
+                </div>
+                <div id="slot-date-chips" class="date-chips"></div>
                 <div id="time-slot-list"></div>
             </div>
 
@@ -396,7 +450,7 @@
                 <select id="input-building-select" onchange="onBuildingSelectChange()">
                     <option value="">手入力する / 選択してください</option>
                 </select>
-                <input type="text" id="input-building" placeholder="例：〇〇ハイツ" oninput="refreshTimeOptionsForBuilding()">
+                <input type="text" id="input-building" placeholder="例：〇〇ハイツ" oninput="refreshFormByBuilding()">
                 
                 <label>部屋番号</label>
                 <input type="text" id="input-room" placeholder="例：201号室">
@@ -414,8 +468,12 @@
                 <div id="time-slot-hint" class="slot-hint">適用中: デフォルト（09:00〜18:00・15分刻み）</div>
                 <div class="note-text">※点検日が1日の場合は時間のみご指定ください。</div>
 
-                <label>日付も含めて指定したい場合（任意）</label>
-                <input type="date" id="input-date">
+                <div id="fixed-date-notice" class="fixed-date-notice hidden"></div>
+
+                <div id="input-date-group">
+                    <label>日付も含めて指定したい場合（任意）</label>
+                    <input type="date" id="input-date">
+                </div>
                 
                 <label>メモ（自由記入）</label>
                 <input type="text" id="input-memo" placeholder="例：9:00〜10:00、1日不在等。">
@@ -441,18 +499,21 @@
     firebase.initializeApp(firebaseConfig);
     const db = firebase.firestore();
 
-    const DEFAULT_SLOT_CONFIG = { start: "09:00", end: "18:00", step: 15 };
+    const DEFAULT_SLOT_CONFIG = { start: "09:00", end: "18:00", step: 15, dates: [] };
 
     let schedules = [];
     let propertyOrder = [];
-    let buildingTimeSlots = {};
+    let buildingTimeSlots = {}; // { [buildingName]: { start, end, step, dates: [] } }
+    let slotDateDraft = []; // 管理画面で編集中の日付配列
+    let fixedSingleDate = ""; // 1日指定物件の自動適用日
     let openRenameBuilding = null;
     let listenersStarted = false;
     let publicSettingsLoaded = false;
     let isPublicFormMode = false;
 
     window.onload = function() {
-        refreshTimeOptionsForBuilding();
+        renderSlotDateChips();
+        refreshFormByBuilding();
 
         const urlParams = new URLSearchParams(window.location.search);
         
@@ -477,6 +538,49 @@
             generateQRCode();
         }
     };
+
+    function normalizeDates(rawDates) {
+        if (!Array.isArray(rawDates)) return [];
+        const unique = Array.from(new Set(rawDates.map(d => String(d || "").trim()).filter(Boolean)));
+        unique.sort();
+        return unique;
+    }
+
+    function addSlotDateDraft() {
+        const val = document.getElementById('slot-date-picker').value;
+        if (!val) {
+            alert("追加する日付を選択してください。");
+            return;
+        }
+        slotDateDraft = normalizeDates([...slotDateDraft, val]);
+        renderSlotDateChips();
+    }
+
+    function removeSlotDateDraft(dateStr) {
+        slotDateDraft = slotDateDraft.filter(d => d !== dateStr);
+        renderSlotDateChips();
+    }
+
+    function clearSlotDateDraft() {
+        slotDateDraft = [];
+        renderSlotDateChips();
+    }
+
+    function renderSlotDateChips() {
+        const container = document.getElementById('slot-date-chips');
+        if (!container) return;
+        if (slotDateDraft.length === 0) {
+            container.innerHTML = '<span style="font-size:12px; color:#666;">日付未指定（フォームの日付欄は表示）</span>';
+            return;
+        }
+        const labelNote = slotDateDraft.length === 1 ? '（1日限定：フォームの日付欄を非表示）' : '（複数日：フォームの日付欄を表示）';
+        container.innerHTML = slotDateDraft.map(d => `
+            <span class="date-chip">
+                ${escapeHtml(d)}
+                <button type="button" onclick="removeSlotDateDraft('${escapeHtml(d)}')" title="削除">×</button>
+            </span>
+        `).join('') + `<span style="font-size:12px; color:#1f3a52; align-self:center;">${labelNote}</span>`;
+    }
 
     function formatReceivedDateTime(createdAt) {
         if (!createdAt) return "未記録";
@@ -586,10 +690,13 @@
         return list;
     }
 
-    function refreshTimeOptionsForBuilding() {
+    function refreshFormByBuilding() {
         const building = (document.getElementById('input-building')?.value || "").trim();
         const select = document.getElementById('input-time');
         const hint = document.getElementById('time-slot-hint');
+        const dateGroup = document.getElementById('input-date-group');
+        const dateInput = document.getElementById('input-date');
+        const notice = document.getElementById('fixed-date-notice');
         if (!select) return;
 
         const prevValue = select.value;
@@ -609,9 +716,29 @@
             select.value = prevValue;
         }
 
+        const dates = normalizeDates(customCfg?.dates);
+        if (dates.length === 1) {
+            // 日付が1日のみの場合は日付選択欄を非表示にし、自動適用
+            fixedSingleDate = dates[0];
+            if (dateGroup) dateGroup.classList.add('hidden');
+            if (dateInput) dateInput.value = dates[0];
+            if (notice) {
+                notice.classList.remove('hidden');
+                notice.textContent = `📅 点検日：${dates[0]}（1日限定のため日付選択は不要です）`;
+            }
+        } else {
+            fixedSingleDate = "";
+            if (dateGroup) dateGroup.classList.remove('hidden');
+            if (notice) {
+                notice.classList.add('hidden');
+                notice.textContent = '';
+            }
+        }
+
         if (hint) {
             if (customCfg) {
-                hint.textContent = `適用中: ${building}（${customCfg.start}〜${customCfg.end}・${customCfg.step}分刻み）`;
+                const dateInfo = dates.length > 1 ? `・対象日: ${dates.join(', ')}` : '';
+                hint.textContent = `適用中: ${building}（${customCfg.start}〜${customCfg.end}・${customCfg.step}分刻み${dateInfo}）`;
             } else {
                 hint.textContent = `適用中: デフォルト（${DEFAULT_SLOT_CONFIG.start}〜${DEFAULT_SLOT_CONFIG.end}・${DEFAULT_SLOT_CONFIG.step}分刻み）`;
             }
@@ -651,7 +778,7 @@
         if (select && input && select.value) {
             input.value = select.value;
         }
-        refreshTimeOptionsForBuilding();
+        refreshFormByBuilding();
     }
 
     function escapeHtml(str) {
@@ -670,7 +797,7 @@
         db.collection("settings").doc("buildingTimeSlots").onSnapshot((doc) => {
             buildingTimeSlots = (doc.exists && doc.data()?.slots) ? doc.data().slots : {};
             syncBuildingSelectors();
-            refreshTimeOptionsForBuilding();
+            refreshFormByBuilding();
         }, (err) => console.error("時間枠設定取得エラー:", err));
 
         db.collection("settings").doc("propertyOrder").onSnapshot((doc) => {
@@ -703,7 +830,7 @@
             document.getElementById('tab-dashboard').classList.remove('active');
             document.getElementById('tab-qr').classList.add('active');
             syncBuildingSelectors();
-            refreshTimeOptionsForBuilding();
+            refreshFormByBuilding();
         }
     }
 
@@ -721,7 +848,7 @@
             buildingTimeSlots = (doc.exists && doc.data()?.slots) ? doc.data().slots : {};
             renderTimeSlotList();
             syncBuildingSelectors();
-            refreshTimeOptionsForBuilding();
+            refreshFormByBuilding();
         }, (error) => console.error("時間枠取得エラー: ", error));
 
         db.collection("schedules").onSnapshot((snapshot) => {
@@ -741,6 +868,7 @@
         const start = document.getElementById('slot-start').value;
         const end = document.getElementById('slot-end').value;
         const step = Number(document.getElementById('slot-step').value) || 15;
+        const dates = normalizeDates(slotDateDraft);
 
         if (!building) {
             alert("物件名を入力してください。");
@@ -751,13 +879,29 @@
             return;
         }
 
-        const nextSlots = { ...buildingTimeSlots, [building]: { start, end, step } };
+        const nextSlots = { ...buildingTimeSlots, [building]: { start, end, step, dates } };
         db.collection("settings").doc("buildingTimeSlots").set({ slots: nextSlots })
-            .then(() => alert(`「${building}」の時間枠（${start}〜${end}・${step}分刻み）を保存しました。`))
+            .then(() => {
+                const dateMsg = dates.length === 1
+                    ? `・日付: ${dates[0]}（1日限定）`
+                    : (dates.length > 1 ? `・日付: ${dates.join(', ')}` : '');
+                alert(`「${building}」の時間枠（${start}〜${end}・${step}分刻み${dateMsg}）を保存しました。`);
+            })
             .catch((err) => {
                 console.error("時間枠保存エラー:", err);
                 alert("時間枠の保存に失敗しました。");
             });
+    }
+
+    function editBuildingTimeSlot(building) {
+        const cfg = buildingTimeSlots[building];
+        if (!cfg) return;
+        document.getElementById('slot-building').value = building;
+        document.getElementById('slot-start').value = cfg.start || "09:00";
+        document.getElementById('slot-end').value = cfg.end || "18:00";
+        document.getElementById('slot-step').value = String(cfg.step || 15);
+        slotDateDraft = normalizeDates(cfg.dates);
+        renderSlotDateChips();
     }
 
     function deleteBuildingTimeSlot(building) {
@@ -778,11 +922,18 @@
         }
         container.innerHTML = keys.map(b => {
             const cfg = buildingTimeSlots[b];
+            const dates = normalizeDates(cfg.dates);
+            const dateBadge = dates.length === 1
+                ? ` / 📅 ${dates[0]}（1日限定）`
+                : (dates.length > 1 ? ` / 📅 ${dates.join(', ')}` : '');
             const escapedJs = b.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
             return `
                 <div class="slot-list-item">
-                    <div><strong>🏢 ${escapeHtml(b)}</strong>：${escapeHtml(cfg.start)} 〜 ${escapeHtml(cfg.end)}（${cfg.step}分刻み）</div>
-                    <button class="btn-danger btn-small" onclick="deleteBuildingTimeSlot('${escapedJs}')">解除</button>
+                    <div><strong>🏢 ${escapeHtml(b)}</strong>：${escapeHtml(cfg.start)} 〜 ${escapeHtml(cfg.end)}（${cfg.step}分刻み）${escapeHtml(dateBadge)}</div>
+                    <div style="display:flex; gap:6px;">
+                        <button class="btn-secondary btn-small" onclick="editBuildingTimeSlot('${escapedJs}')">編集</button>
+                        <button class="btn-danger btn-small" onclick="deleteBuildingTimeSlot('${escapedJs}')">解除</button>
+                    </div>
                 </div>
             `;
         }).join('');
@@ -926,8 +1077,10 @@
             const isRenaming = openRenameBuilding === building;
             const encodedBuilding = encodeURIComponent(building);
             const escapedAttrBuilding = building.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
-            const slotBadge = buildingTimeSlots[building]
-                ? ` <span class="badge">${buildingTimeSlots[building].start}〜${buildingTimeSlots[building].end}</span>`
+            const cfg = buildingTimeSlots[building];
+            const dates = normalizeDates(cfg?.dates);
+            const slotBadge = cfg
+                ? ` <span class="badge">${cfg.start}〜${cfg.end}${dates.length === 1 ? `・${dates[0]}` : ''}</span>`
                 : '';
 
             let renameHtml = '';
@@ -1009,7 +1162,7 @@
         const name = document.getElementById('input-name').value.trim();
         const contact = document.getElementById('input-contact').value.trim();
         const time = document.getElementById('input-time').value;
-        const date = document.getElementById('input-date').value;
+        const date = fixedSingleDate || document.getElementById('input-date').value;
         const memo = document.getElementById('input-memo').value.trim();
 
         if (!building || !room || !name || !time) {
@@ -1058,8 +1211,8 @@
             document.getElementById('input-room').value = '';
             document.getElementById('input-name').value = '';
             document.getElementById('input-contact').value = '';
-            refreshTimeOptionsForBuilding();
             document.getElementById('input-date').value = '';
+            refreshFormByBuilding();
             document.getElementById('input-memo').value = '';
 
             const urlParams = new URLSearchParams(window.location.search);
