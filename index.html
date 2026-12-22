@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>点検・予定管理アプリ（複数日プルダウン限定・日付時間枠対応版）</title>
+    <title>点検・予定管理アプリ（担当者管理・物件詳細モーダル対応版）</title>
     <!-- FirebaseのCDN（ライブラリ）読み込み -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -54,6 +54,16 @@
             cursor: not-allowed;
         }
 
+        .quota-banner {
+            background: #fff4e5;
+            border: 1px solid #e67e22;
+            border-left: 6px solid #e67e22;
+            color: #7e5109;
+            padding: 12px 16px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            font-size: 14px;
+        }
         .conflict-banner {
             background: #fdecea;
             border: 1px solid #e74c3c;
@@ -86,7 +96,37 @@
             padding-bottom: 10px;
             margin-bottom: 12px;
         }
-        .folder-header h3 { margin: 0; color: var(--primary-color); }
+        .folder-title-wrap {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .building-tap-btn {
+            appearance: none;
+            background: transparent;
+            color: var(--primary-color);
+            width: auto;
+            margin: 0;
+            padding: 2px 6px;
+            border-radius: 6px;
+            font-size: 18px;
+            font-weight: bold;
+            text-align: left;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+        }
+        .building-tap-btn:hover {
+            background: #e2ecf5;
+        }
+        .badge-staff {
+            background: #dff3ea;
+            color: #145a32;
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: bold;
+        }
         .folder-actions {
             display: flex;
             flex-wrap: wrap;
@@ -198,7 +238,7 @@
         }
         .slot-form-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
             gap: 8px;
             align-items: end;
         }
@@ -341,6 +381,62 @@
             margin-top: -10px;
             margin-bottom: 14px;
         }
+
+        /* 物件詳細モーダル */
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.45);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            z-index: 1000;
+        }
+        .modal-card {
+            background: #fff;
+            width: 100%;
+            max-width: 520px;
+            border-radius: 12px;
+            padding: 20px 24px;
+            box-shadow: 0 12px 30px rgba(0,0,0,0.2);
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 10px;
+            margin-bottom: 14px;
+        }
+        .modal-header h3 {
+            margin: 0;
+            color: var(--primary-color);
+        }
+        .modal-close-btn {
+            width: auto;
+            margin: 0;
+            padding: 6px 12px;
+            font-size: 14px;
+            background: #7f8c8d;
+        }
+        .modal-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+        }
+        .modal-table th,
+        .modal-table td {
+            padding: 8px 6px;
+            border-bottom: 1px solid #f0f0f0;
+            text-align: left;
+            vertical-align: top;
+        }
+        .modal-table th {
+            width: 34%;
+            color: #555;
+            font-weight: bold;
+        }
     </style>
 </head>
 <body>
@@ -365,24 +461,29 @@
         <!-- 1. 物件別・点検日時一覧 -->
         <div id="section-dashboard">
             <h2>📁 物件別点検スケジュール</h2>
-            <p>QRコードを読み取り、送信されたデータが、物件ごと時間順に表示されます。</p>
+            <p>QRコードを読み取り、送信されたデータが、物件ごと時間順に表示されます。物件名をタップすると詳細が表示されます。</p>
+            <div id="quota-banner-container" class="quota-banner hidden"></div>
             <div id="conflict-banner-container" class="hidden"></div>
             <div id="property-list-container">
                 <p>データを読み込み中...</p>
             </div>
             <button onclick="addSampleData()" style="background-color: #27ae60; margin-top: 20px;">+ テストデータをクラウドに追加</button>
 
-            <!-- 物件別・希望時間枠＆日付設定 -->
+            <!-- 物件別・希望時間枠＆日付＆担当者設定 -->
             <div class="panel-box">
-                <h3>⏱️ 物件別・日付＆希望時間枠設定（入力フォームの選択肢と連動）</h3>
+                <h3>⏱️ 物件別・日付＆希望時間枠＆担当者設定（入力フォームの選択肢と連動）</h3>
                 <p style="margin: 0 0 10px 0; font-size: 13px; color: #555;">
-                    ここで登録した物件のみ、入力フォームのプルダウンに表示されます。<strong>1日指定は日付欄非表示、複数日指定は設定日のみのプルダウンになります。</strong>
+                    ここで登録した物件のみ、入力フォームのプルダウンに表示されます。担当者は管理画面にのみ表示されます。
                 </p>
                 <div class="slot-form-grid">
                     <div>
                         <label style="font-size:12px;">物件名</label>
                         <input type="text" id="slot-building" list="slot-building-datalist" placeholder="例：〇〇ハイツ">
                         <datalist id="slot-building-datalist"></datalist>
+                    </div>
+                    <div>
+                        <label style="font-size:12px;">担当者（管理画面のみ）</label>
+                        <input type="text" id="slot-staff" placeholder="例：田中">
                     </div>
                     <div>
                         <label style="font-size:12px;">開始</label>
@@ -447,7 +548,7 @@
                 </div>
             </div>
 
-            <!-- 入力フォーム -->
+            <!-- 入力フォーム（担当者欄は非表示） -->
             <div style="background: #fafafa; padding: 15px; border: 1px dashed #ccc; border-radius: 6px;">
                 <h3 style="margin-top: 0; color: var(--primary-color);">✍️ 入力フォーム</h3>
                 <label>建物名（事前設定済みの物件から選択）</label>
@@ -497,6 +598,17 @@
     </div>
 </div>
 
+<!-- 物件詳細モーダル -->
+<div id="property-detail-modal" class="modal-backdrop hidden" onclick="closePropertyDetailModal(event)">
+    <div class="modal-card" onclick="event.stopPropagation()">
+        <div class="modal-header">
+            <h3 id="modal-building-title">🏢 物件情報</h3>
+            <button type="button" class="modal-close-btn" onclick="closePropertyDetailModal()">閉じる</button>
+        </div>
+        <div id="modal-building-body"></div>
+    </div>
+</div>
+
 <script>
     // --- Firebaseの設定（dairin-2cf30） ---
     const firebaseConfig = {
@@ -512,14 +624,14 @@
     firebase.initializeApp(firebaseConfig);
     const db = firebase.firestore();
 
-    const DEFAULT_SLOT_CONFIG = { start: "09:00", end: "18:00", step: 15, dates: [] };
+    const DEFAULT_SLOT_CONFIG = { start: "09:00", end: "18:00", step: 15, dates: [], staff: "" };
 
     let schedules = [];
     let propertyOrder = [];
-    let buildingTimeSlots = {}; // { [buildingName]: { start, end, step, dates: [] } }
+    let buildingTimeSlots = {}; // { [buildingName]: { start, end, step, dates: [], staff: "" } }
     let slotDateDraft = [];
     let fixedSingleDate = "";
-    let multiDateOptions = []; // 複数日指定時の候補日配列
+    let multiDateOptions = [];
     let openRenameBuilding = null;
     let listenersStarted = false;
     let publicSettingsLoaded = false;
@@ -553,6 +665,35 @@
             generateQRCode();
         }
     };
+
+    function isQuotaExceededError(err) {
+        const code = String(err?.code || "").toLowerCase();
+        const msg = String(err?.message || "").toLowerCase();
+        return code.includes("resource-exhausted") || msg.includes("quota exceeded");
+    }
+
+    function showQuotaBanner(contextLabel) {
+        const banner = document.getElementById("quota-banner-container");
+        if (!banner) return;
+        banner.classList.remove("hidden");
+        banner.innerHTML =
+            `<strong>⚠️ Firebase 無料枠（Spark）を超過した可能性があります</strong>（発生箇所: ${escapeHtml(contextLabel)}）<br>` +
+            `日次リセットを待つか、Firebase コンソールの使用量・課金プランを確認してください。`;
+    }
+
+    function handleFirestoreError(err, contextLabel, userAlertMessage) {
+        console.error(`${contextLabel}エラー:`, err);
+        if (isQuotaExceededError(err)) {
+            showQuotaBanner(contextLabel);
+            alert(
+                "⚠️ Firebaseの無料枠（1日の読み取り/書き込み上限）に達した可能性があります。\n" +
+                "JSONバックアップを確認のうえ管理者に連絡してください。"
+            );
+            return true;
+        }
+        if (userAlertMessage) alert(userAlertMessage);
+        return false;
+    }
 
     function normalizeDates(rawDates) {
         if (!Array.isArray(rawDates)) return [];
@@ -599,8 +740,8 @@
         `).join('') + `<span style="font-size:12px; color:#1f3a52; align-self:center;">${labelNote}</span>`;
     }
 
-    function formatReceivedDateTime(createdAt) {
-        if (!createdAt) return "未記録";
+    function getCreatedAtDate(createdAt) {
+        if (!createdAt) return null;
         let d = null;
         if (typeof createdAt.toDate === "function") {
             d = createdAt.toDate();
@@ -609,7 +750,12 @@
         } else if (typeof createdAt === "string" || typeof createdAt === "number") {
             d = new Date(createdAt);
         }
-        if (!d || Number.isNaN(d.getTime())) return "未記録";
+        return (d && !Number.isNaN(d.getTime())) ? d : null;
+    }
+
+    function formatReceivedDateTime(createdAt) {
+        const d = getCreatedAtDate(createdAt);
+        if (!d) return "未記録";
         const yyyy = d.getFullYear();
         const mm = String(d.getMonth() + 1).padStart(2, '0');
         const dd = String(d.getDate()).padStart(2, '0');
@@ -911,14 +1057,14 @@
             propertyOrder = (doc.exists && Array.isArray(doc.data().order)) ? doc.data().order : [];
             syncBuildingSelectors();
             renderDashboard();
-        }, (error) => console.error("並び順取得エラー: ", error));
+        }, (error) => handleFirestoreError(error, "並び順取得"));
 
         db.collection("settings").doc("buildingTimeSlots").onSnapshot((doc) => {
             buildingTimeSlots = (doc.exists && doc.data()?.slots) ? doc.data().slots : {};
             renderTimeSlotList();
             syncBuildingSelectors();
             refreshFormByBuilding();
-        }, (error) => console.error("時間枠取得エラー: ", error));
+        }, (error) => handleFirestoreError(error, "時間枠取得"));
 
         db.collection("schedules").onSnapshot((snapshot) => {
             schedules = [];
@@ -929,11 +1075,12 @@
             });
             syncBuildingSelectors();
             renderDashboard();
-        }, (error) => console.error("データ取得エラー: ", error));
+        }, (error) => handleFirestoreError(error, "予定一覧リアルタイム同期"));
     }
 
     function saveBuildingTimeSlot() {
         const building = document.getElementById('slot-building').value.trim();
+        const staff = document.getElementById('slot-staff').value.trim();
         const start = document.getElementById('slot-start').value;
         const end = document.getElementById('slot-end').value;
         const step = Number(document.getElementById('slot-step').value) || 15;
@@ -948,24 +1095,23 @@
             return;
         }
 
-        const nextSlots = { ...buildingTimeSlots, [building]: { start, end, step, dates } };
+        const nextSlots = { ...buildingTimeSlots, [building]: { start, end, step, dates, staff } };
         db.collection("settings").doc("buildingTimeSlots").set({ slots: nextSlots })
             .then(() => {
+                const staffMsg = staff ? `・担当: ${staff}` : '';
                 const dateMsg = dates.length === 1
                     ? `・日付: ${dates[0]}（1日限定）`
                     : (dates.length > 1 ? `・日付: ${dates.join(', ')}（プルダウン選択）` : '');
-                alert(`「${building}」の時間枠（${start}〜${end}・${step}分刻み${dateMsg}）を保存しました。`);
+                alert(`「${building}」の時間枠（${start}〜${end}・${step}分刻み${staffMsg}${dateMsg}）を保存しました。`);
             })
-            .catch((err) => {
-                console.error("時間枠保存エラー:", err);
-                alert("時間枠の保存に失敗しました。");
-            });
+            .catch((err) => handleFirestoreError(err, "時間枠保存", "時間枠の保存に失敗しました。"));
     }
 
     function editBuildingTimeSlot(building) {
         const cfg = buildingTimeSlots[building];
         if (!cfg) return;
         document.getElementById('slot-building').value = building;
+        document.getElementById('slot-staff').value = cfg.staff || "";
         document.getElementById('slot-start').value = cfg.start || "09:00";
         document.getElementById('slot-end').value = cfg.end || "18:00";
         document.getElementById('slot-step').value = String(cfg.step || 15);
@@ -978,7 +1124,7 @@
         const nextSlots = { ...buildingTimeSlots };
         delete nextSlots[building];
         db.collection("settings").doc("buildingTimeSlots").set({ slots: nextSlots })
-            .catch((err) => console.error("時間枠削除エラー:", err));
+            .catch((err) => handleFirestoreError(err, "時間枠削除"));
     }
 
     function renderTimeSlotList() {
@@ -992,13 +1138,14 @@
         container.innerHTML = keys.map(b => {
             const cfg = buildingTimeSlots[b];
             const dates = normalizeDates(cfg.dates);
+            const staffText = cfg.staff ? ` / 👤 ${cfg.staff}` : '';
             const dateBadge = dates.length === 1
                 ? ` / 📅 ${dates[0]}（1日限定）`
                 : (dates.length > 1 ? ` / 📅 ${dates.join(', ')}（${dates.length}日選択）` : '');
             const escapedJs = b.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
             return `
                 <div class="slot-list-item">
-                    <div><strong>🏢 ${escapeHtml(b)}</strong>：${escapeHtml(cfg.start)} 〜 ${escapeHtml(cfg.end)}（${cfg.step}分刻み）${escapeHtml(dateBadge)}</div>
+                    <div><strong>🏢 ${escapeHtml(b)}</strong>：${escapeHtml(cfg.start)} 〜 ${escapeHtml(cfg.end)}（${cfg.step}分刻み）${escapeHtml(staffText)}${escapeHtml(dateBadge)}</div>
                     <div style="display:flex; gap:6px;">
                         <button class="btn-secondary btn-small" onclick="editBuildingTimeSlot('${escapedJs}')">編集</button>
                         <button class="btn-danger btn-small" onclick="deleteBuildingTimeSlot('${escapedJs}')">解除</button>
@@ -1006,6 +1153,58 @@
                 </div>
             `;
         }).join('');
+    }
+
+    function openPropertyDetailModal(building) {
+        const modal = document.getElementById('property-detail-modal');
+        const titleEl = document.getElementById('modal-building-title');
+        const bodyEl = document.getElementById('modal-building-body');
+        if (!modal || !titleEl || !bodyEl) return;
+
+        const cfg = buildingTimeSlots[building] || null;
+        const dates = normalizeDates(cfg?.dates);
+        const items = schedules.filter(s => s.building === building);
+        const { conflictIds } = detectDoubleBookings(items);
+        const conflictCount = items.filter(s => conflictIds.has(s.id)).length;
+
+        let latestReceived = "未記録";
+        items.forEach(s => {
+            const d = getCreatedAtDate(s.createdAt);
+            if (d) {
+                const currentLatest = getCreatedAtDate(latestReceived === "未記録" ? null : latestReceived);
+                if (!currentLatest || d > currentLatest) {
+                    latestReceived = formatReceivedDateTime(d);
+                }
+            }
+        });
+
+        const staffDisplay = cfg?.staff ? escapeHtml(cfg.staff) : "未設定";
+        const timeRangeDisplay = cfg
+            ? `${escapeHtml(cfg.start)} 〜 ${escapeHtml(cfg.end)}（${escapeHtml(cfg.step)}分刻み）`
+            : "デフォルト（09:00〜18:00・15分刻み）";
+        const dateModeDisplay = dates.length === 1
+            ? `${escapeHtml(dates[0])}（1日限定・フォーム日付欄非表示）`
+            : (dates.length >= 2
+                ? `${escapeHtml(dates.join(', '))}（複数日・プルダウン選択）`
+                : "未指定（フォームで任意入力）");
+
+        titleEl.textContent = `🏢 ${building}`;
+        bodyEl.innerHTML = `
+            <table class="modal-table">
+                <tr><th>担当者</th><td>${staffDisplay}</td></tr>
+                <tr><th>時間枠設定</th><td>${timeRangeDisplay}</td></tr>
+                <tr><th>点検日設定</th><td>${dateModeDisplay}</td></tr>
+                <tr><th>登録件数</th><td>${items.length} 件</td></tr>
+                <tr><th>重複該当件数</th><td>${conflictCount > 0 ? `<strong style="color:#c0392b;">${conflictCount} 件</strong>` : "0 件"}</td></tr>
+                <tr><th>最新受信日時</th><td>${escapeHtml(latestReceived)}</td></tr>
+            </table>
+        `;
+        modal.classList.remove('hidden');
+    }
+
+    function closePropertyDetailModal(event) {
+        if (event && event.target && event.target.id !== 'property-detail-modal') return;
+        document.getElementById('property-detail-modal')?.classList.add('hidden');
     }
 
     function getSortedBuildingNames(grouped) {
@@ -1031,7 +1230,7 @@
         propertyOrder = newOrder;
         db.collection("settings").doc("propertyOrder").set({
             order: newOrder
-        }).catch((error) => console.error("並び順保存エラー: ", error));
+        }).catch((error) => handleFirestoreError(error, "並び順保存"));
     }
 
     function movePropertyUp(buildingName) {
@@ -1108,10 +1307,7 @@
             openRenameBuilding = null;
             savePropertyOrder(updatedOrder);
             alert(`「${oldName}」を「${newName}」に変更しました。`);
-        }).catch((error) => {
-            console.error("物件名変更エラー: ", error);
-            alert("物件名の変更に失敗しました。");
-        });
+        }).catch((error) => handleFirestoreError(error, "物件名変更", "物件名の変更に失敗しました。"));
     }
 
     function renderDashboard() {
@@ -1148,8 +1344,11 @@
             const escapedAttrBuilding = building.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
             const cfg = buildingTimeSlots[building];
             const dates = normalizeDates(cfg?.dates);
+            const staffBadge = cfg?.staff
+                ? `<span class="badge-staff">担当: ${escapeHtml(cfg.staff)}</span>`
+                : '';
             const slotBadge = cfg
-                ? ` <span class="badge">${cfg.start}〜${cfg.end}${dates.length === 1 ? `・${dates[0]}` : (dates.length > 1 ? `・${dates.length}日` : '')}</span>`
+                ? `<span class="badge">${cfg.start}〜${cfg.end}${dates.length === 1 ? `・${dates[0]}` : (dates.length > 1 ? `・${dates.length}日` : '')}</span>`
                 : '';
 
             let renameHtml = '';
@@ -1165,7 +1364,13 @@
 
             let headerHtml = `
                 <div class="folder-header">
-                    <h3>🏢 ${escapeHtml(building)} (${grouped[building].length}件)${slotBadge}</h3>
+                    <div class="folder-title-wrap">
+                        <span>🏢</span>
+                        <button type="button" class="building-tap-btn" onclick="openPropertyDetailModal('${escapedAttrBuilding}')" title="タップして物件情報を表示">${escapeHtml(building)}</button>
+                        <span class="badge">${grouped[building].length}件</span>
+                        ${staffBadge}
+                        ${slotBadge}
+                    </div>
                     <div class="folder-actions">
                         <button class="btn-secondary btn-small" onclick="movePropertyUp('${escapedAttrBuilding}')" ${isFirst ? 'disabled style="opacity:0.4;cursor:default;"' : ''} title="上へ移動">↑</button>
                         <button class="btn-secondary btn-small" onclick="movePropertyDown('${escapedAttrBuilding}')" ${isLast ? 'disabled style="opacity:0.4;cursor:default;"' : ''} title="下へ移動">↓</button>
@@ -1264,7 +1469,11 @@
                     .get();
                 matchedCount = snap.docs.filter(doc => getDoubleBookingKey(doc.data()) === targetKey).length;
             } catch (err) {
-                console.warn("重複事前チェックをスキップ:", err);
+                if (isQuotaExceededError(err)) {
+                    showQuotaBanner("重複事前チェック");
+                } else {
+                    console.warn("重複事前チェックをスキップ:", err);
+                }
             }
         }
 
@@ -1302,15 +1511,13 @@
             } else {
                 switchTab('dashboard');
             }
-        }).catch((error) => {
-            console.error("送信エラー: ", error);
-            alert("送信に失敗しました。");
-        });
+        }).catch((error) => handleFirestoreError(error, "予定送信", "送信に失敗しました。"));
     }
 
     function deleteSchedule(id) {
         if (confirm("この予定を削除してもよろしいですか？")) {
-            db.collection("schedules").doc(id).delete();
+            db.collection("schedules").doc(id).delete()
+                .catch((err) => handleFirestoreError(err, "予定削除"));
         }
     }
 
@@ -1321,10 +1528,7 @@
             targets.forEach(item => {
                 batch.delete(db.collection("schedules").doc(item.id));
             });
-            batch.commit().catch((error) => {
-                console.error("一括削除エラー: ", error);
-                alert("削除に失敗しました。");
-            });
+            batch.commit().catch((error) => handleFirestoreError(error, "一括削除", "削除に失敗しました。"));
         }
     }
 
@@ -1334,7 +1538,8 @@
 
     function saveMemo(id) {
         const inputVal = document.getElementById(`memo-input-${id}`).value.trim();
-        db.collection("schedules").doc(id).update({ memo: inputVal });
+        db.collection("schedules").doc(id).update({ memo: inputVal })
+            .catch((err) => handleFirestoreError(err, "メモ保存"));
     }
 
     function addSampleData() {
@@ -1349,7 +1554,7 @@
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         }).then(() => {
             alert("テストデータを追加しました！");
-        });
+        }).catch((err) => handleFirestoreError(err, "テストデータ追加"));
     }
 
     // --- バックアップ ＆ 復元機能 ---
@@ -1394,11 +1599,12 @@
     }
 
     function exportBackupCSV() {
-        const headers = ["建物名", "部屋番号", "お名前", "連絡先", "希望時間", "日付", "メモ", "受信日時"];
+        const headers = ["建物名", "担当者", "部屋番号", "お名前", "連絡先", "希望時間", "日付", "メモ", "受信日時"];
         const escapeCsv = (val) => `"${String(val || "").replace(/"/g, '""')}"`;
 
         const rows = schedules.map(item => [
             escapeCsv(item.building),
+            escapeCsv(buildingTimeSlots[item.building]?.staff || ""),
             escapeCsv(item.room),
             escapeCsv(item.name),
             escapeCsv(item.contact),
@@ -1459,10 +1665,7 @@
 
                 batch.commit().then(() => {
                     alert("データの復元が完了しました！");
-                }).catch((err) => {
-                    console.error("復元エラー: ", err);
-                    alert("復元に失敗しました。");
-                });
+                }).catch((err) => handleFirestoreError(err, "データ復元", "復元に失敗しました。"));
             } catch (err) {
                 console.error("JSON読み込みエラー: ", err);
                 alert("ファイルの読み込みに失敗しました。");
