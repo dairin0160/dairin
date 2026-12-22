@@ -1003,7 +1003,7 @@
         document.getElementById('qr-result-area').classList.remove('hidden');
     }
 
-    function submitForm() {
+    async function submitForm() {
         const building = document.getElementById('input-building').value.trim();
         const room = document.getElementById('input-room').value.trim();
         const name = document.getElementById('input-name').value.trim();
@@ -1017,22 +1017,34 @@
             return;
         }
 
-        // 管理画面側で取得済みの予定データから重複チェック
+        const targetKey = getDoubleBookingKey({ building, date, time });
+        let matchedCount = 0;
+
         if (!isPublicFormMode && schedules.length > 0) {
-            const targetKey = getDoubleBookingKey({ building, date, time });
-            const matched = schedules.filter(item => getDoubleBookingKey(item) === targetKey);
-            if (matched.length > 0) {
-                const dateLabel = date ? `${date} ` : '';
-                const ok = confirm(
-                    `⚠️ ダブルブッキングの可能性があります\n` +
-                    `「${building}」の ${dateLabel}${time} には既に ${matched.length} 件の予定があります。\n` +
-                    `1件終了次第お伺いさせていただきます。\n` +
-                    `それでもよろしければ、登録。\n` +
-                    `その他時間を希望の際はキャンセルをお願いいたします。\n` +
-                    `また、複数被りがあり対応し兼ねる場合はこちらからお電話させていただきます。ご了承願います。`
-                );
-                if (!ok) return;
+            matchedCount = schedules.filter(item => getDoubleBookingKey(item) === targetKey).length;
+        } else {
+            try {
+                const snap = await db.collection("schedules")
+                    .where("building", "==", building)
+                    .where("time", "==", time)
+                    .get();
+                matchedCount = snap.docs.filter(doc => getDoubleBookingKey(doc.data()) === targetKey).length;
+            } catch (err) {
+                console.warn("重複事前チェックをスキップ:", err);
             }
+        }
+
+        if (matchedCount > 0) {
+            const dateLabel = date ? `${date} ` : '';
+            const ok = confirm(
+                `⚠️ ダブルブッキングの可能性があります\n` +
+                `「${building}」の ${dateLabel}${time} には既に ${matchedCount} 件の予定があります。\n` +
+                `1件終了次第お伺いさせていただきます。\n` +
+                `それでもよろしければ、登録。\n` +
+                `その他時間を希望の際はキャンセルをお願いいたします。\n` +
+                `また、複数被りがあり対応し兼ねる場合はこちらからお電話させていただきます。ご了承願います。`
+            );
+            if (!ok) return;
         }
 
         db.collection("schedules").add({
