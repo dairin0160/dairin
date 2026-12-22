@@ -140,6 +140,11 @@
             font-size: 14px;
             color: #555;
         }
+        .received-at {
+            margin-top: 6px;
+            font-size: 12px;
+            color: #7f8c8d;
+        }
         .memo-input-area {
             display: flex;
             gap: 8px;
@@ -472,6 +477,25 @@
             generateQRCode();
         }
     };
+
+    function formatReceivedDateTime(createdAt) {
+        if (!createdAt) return "未記録";
+        let d = null;
+        if (typeof createdAt.toDate === "function") {
+            d = createdAt.toDate();
+        } else if (createdAt instanceof Date) {
+            d = createdAt;
+        } else if (typeof createdAt === "string" || typeof createdAt === "number") {
+            d = new Date(createdAt);
+        }
+        if (!d || Number.isNaN(d.getTime())) return "未記録";
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        const hh = String(d.getHours()).padStart(2, '0');
+        const min = String(d.getMinutes()).padStart(2, '0');
+        return `${yyyy}/${mm}/${dd} ${hh}:${min}`;
+    }
 
     function normalizeKeyPart(val) {
         return String(val || "").trim().replace(/\s+/g, " ");
@@ -937,6 +961,7 @@
                 let dateDisplay = sch.date ? `(📅 ${escapeHtml(sch.date)})` : '';
                 let memoText = sch.memo ? escapeHtml(sch.memo) : '（なし）';
                 const conflictBadge = isConflict ? `<span class="badge-conflict">⚠️ 重複</span>` : '';
+                const receivedAtText = formatReceivedDateTime(sch.createdAt);
                 
                 itemsHtml += `
                     <div class="schedule-item ${isConflict ? 'conflict' : ''}" id="item-${sch.id}">
@@ -952,6 +977,7 @@
                         </div>
                         <div class="memo-section">
                             <strong>📝 メモ:</strong> <span id="memo-text-${sch.id}">${memoText}</span>
+                            <div class="received-at">🕒 受信日時: ${escapeHtml(receivedAtText)}</div>
                             <div style="margin-top: 4px;">
                                 <button class="btn-small" style="background-color: #7f8c8d;" onclick="toggleMemoEdit('${sch.id}')">✏️ メモ編集</button>
                             </div>
@@ -997,11 +1023,13 @@
             const matched = schedules.filter(item => getDoubleBookingKey(item) === targetKey);
             if (matched.length > 0) {
                 const dateLabel = date ? `${date} ` : '';
-                const roomNames = matched.map(m => m.room).filter(Boolean).join('、');
                 const ok = confirm(
                     `⚠️ ダブルブッキングの可能性があります\n` +
-                    `「${building}」の ${dateLabel}${time} には既に ${matched.length} 件の予定があります${roomNames ? `（${roomNames}）` : ''}。\n` +
-                    `このまま登録しますか？`
+                    `「${building}」の ${dateLabel}${time} には既に ${matched.length} 件の予定があります。\n` +
+                    `1件終了次第お伺いさせていただきます。\n` +
+                    `それでもよろしければ、登録。\n` +
+                    `その他時間を希望の際はキャンセルをお願いいたします。\n` +
+                    `また、複数被りがあり対応し兼ねる場合はこちらからお電話させていただきます。ご了承願います。`
                 );
                 if (!ok) return;
             }
@@ -1120,7 +1148,7 @@
     }
 
     function exportBackupCSV() {
-        const headers = ["建物名", "部屋番号", "お名前", "連絡先", "希望時間", "日付", "メモ"];
+        const headers = ["建物名", "部屋番号", "お名前", "連絡先", "希望時間", "日付", "メモ", "受信日時"];
         const escapeCsv = (val) => `"${String(val || "").replace(/"/g, '""')}"`;
 
         const rows = schedules.map(item => [
@@ -1130,7 +1158,8 @@
             escapeCsv(item.contact),
             escapeCsv(item.time),
             escapeCsv(item.date),
-            escapeCsv(item.memo)
+            escapeCsv(item.memo),
+            escapeCsv(formatReceivedDateTime(item.createdAt))
         ].join(","));
 
         const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\r\n");
